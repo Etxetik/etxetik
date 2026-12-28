@@ -57,8 +57,8 @@
   };
 
   /* ---------- Plantillas ----------
-     "borrador": redacción habitual de centro. "facil": ejemplo ya escrito en lectura fácil
-     (la app lo presenta como sugerencia de IA simulada). */
+     "facil": ejemplo ya escrito en lectura fácil. Es el texto con el que empieza cada plantilla
+     y la app lo presenta como ejemplo preparado con IA (simulado) que hay que revisar. */
   // Nombre de un botón o apartado, en la lengua del mensaje.
   function boton(lang, key) { return '«' + App.tIn(lang, key) + '»'; }
   var es = function (iso) { return Dates.long(iso, 'es'); }, eu = function (iso) { return Dates.long(iso, 'eu'); };
@@ -68,22 +68,6 @@
       icon: 'faltas', picto: 'falta',
       general: { es: 'Falta de asistencia', eu: 'Hutsegitea' },
       title: { es: 'Falta de asistencia', eu: 'Hutsegitea' },
-      borrador: function (c) {
-        return {
-          es: {
-            que: c.es + ' no ha asistido a clase el ' + es(c.date) + '. En el centro todavía no consta el motivo de la ausencia.',
-            hacer: 'Te pedimos que comuniques el motivo de la ausencia por los canales habituales del centro. Para contárselo también a la tutoría, pulsa ' + boton('es', 'msg.contarMotivo') + ' en este mensaje.',
-            cuando: 'Preferiblemente antes del ' + es(c.limit) + ', para poder registrarlo.',
-            casa: '¿Cómo te han ido estos días en clase? ¿Necesitas ayuda con algo?'
-          },
-          eu: {
-            que: c.eu + ' ez da klasera etorri. Eguna: ' + eu(c.date) + '. Ikastetxean oraindik ez dakigu zergatik falta izan den.',
-            hacer: 'Mesedez, jakinarazi zergatik falta izan den, ikastetxeko ohiko bideetatik. Tutoreari ere azaltzeko, sakatu mezu honetako ' + boton('eu', 'msg.contarMotivo') + ' botoia.',
-            cuando: 'Ahal bada, erregistratu ahal izateko, data hau baino lehen: ' + eu(c.limit) + '.',
-            casa: 'Zer moduz joan zaizkizu egun hauek klasean? Laguntzaren bat behar duzu?'
-          }
-        };
-      },
       facil: function (c) {
         return {
           es: {
@@ -105,22 +89,6 @@
       icon: 'cuando', picto: 'retraso',
       general: { es: 'Retraso', eu: 'Berandutzea' },
       title: { es: 'Retraso en la llegada', eu: 'Berandu etorri da' },
-      borrador: function (c) {
-        return {
-          es: {
-            que: c.es + ' ha llegado tarde a clase el ' + es(c.date) + '.',
-            hacer: 'Te pedimos que comentéis en casa la importancia de la puntualidad. Si hay algún motivo, comunícalo por los canales habituales del centro y, para contárselo a la tutoría, pulsa ' + boton('es', 'msg.contarMotivo') + ' en este mensaje.',
-            cuando: 'Preferiblemente antes del ' + es(c.limit) + '.',
-            casa: '¿Qué podemos hacer para llegar a tiempo?'
-          },
-          eu: {
-            que: c.eu + ' berandu iritsi da klasera. Eguna: ' + eu(c.date) + '.',
-            hacer: 'Mesedez, hitz egin etxean puntualtasunaren garrantziaz. Arrazoiren bat badago, jakinarazi ikastetxeko ohiko bideetatik eta, tutoreari azaltzeko, sakatu mezu honetako ' + boton('eu', 'msg.contarMotivo') + ' botoia.',
-            cuando: 'Ahal bada, data hau baino lehen: ' + eu(c.limit) + '.',
-            casa: 'Zer egin dezakegu garaiz iristeko?'
-          }
-        };
-      },
       facil: function (c) {
         return {
           es: {
@@ -142,22 +110,6 @@
       icon: 'familias', picto: 'reunion',
       general: { es: 'Reunión de familias', eu: 'Familien bilera' },
       title: { es: 'Reunión de familias', eu: 'Familien bilera' },
-      borrador: function (c) {
-        return {
-          es: {
-            que: 'Se convoca a las familias del grupo a una reunión informativa sobre la organización del trimestre, que tendrá lugar en el aula del grupo.',
-            hacer: 'Te rogamos que confirmes la lectura de este aviso y que, en caso de no poder asistir, lo indiques con antelación para buscar una alternativa.',
-            cuando: 'La reunión se celebrará el ' + es(c.event) + ', a las 17:00.',
-            casa: '¿Qué te gustaría que preguntemos en la reunión?'
-          },
-          eu: {
-            que: 'Taldeko familiei hiruhilekoaren antolaketari buruzko informazio-bilera batera deitzen dizuegu. Bilera taldearen gelan egingo da.',
-            hacer: 'Mesedez, baieztatu mezua irakurri duzula. Etorri ezin baduzu, esan lehenbailehen, beste aukera bat bilatzeko.',
-            cuando: 'Bileraren eguna: ' + eu(c.event) + '. Ordua: 17:00.',
-            casa: 'Zer galdetzea nahi duzu bileran?'
-          }
-        };
-      },
       facil: function (c) {
         return {
           es: {
@@ -179,22 +131,6 @@
       icon: 'tarea', picto: 'tarea',
       general: { es: 'Tarea', eu: 'Etxeko lana' },
       title: { es: 'Tarea de Ciencias', eu: 'Zientzietako lana' },
-      borrador: function (c) {
-        return {
-          es: {
-            que: 'El alumnado debe realizar un trabajo sobre los ecosistemas, que se ha explicado en clase y forma parte de la materia de este trimestre.',
-            hacer: 'Conviene que en casa comprobéis que el trabajo va avanzando y que se dispone de tiempo y de un lugar tranquilo para terminarlo.',
-            cuando: 'La fecha límite de entrega es el ' + es(c.event) + '.',
-            casa: '¿Qué es un ecosistema? Explícalo con un ejemplo.'
-          },
-          eu: {
-            que: 'Ikasleek ekosistemei buruzko lan bat egin behar dute. Klasean azaldu da, eta hiruhileko honetako gaietako bat da.',
-            hacer: 'Komeni da etxean egiaztatzea lana aurrera doala eta amaitzeko denbora eta leku lasai bat daudela.',
-            cuando: 'Lana entregatzeko azken eguna: ' + eu(c.event) + '.',
-            casa: 'Zer da ekosistema bat? Azaldu adibide batekin.'
-          }
-        };
-      },
       facil: function (c) {
         return {
           es: {
@@ -313,9 +249,16 @@
     ];
 
     return {
-      version: 4, seededOn: today, touched: false,
+      version: 5, seededOn: today, touched: false,
       messages: messages, responses: responses, inquiries: inquiries,
       attendance: attendance, dates: dates, done: {}, hidden: {},
+      // Logros personales compartidos con el acuerdo del alumno o la alumna. La familia 12 no tiene ninguno.
+      achievements: [
+        { id: 'l1', studentId: 'A07', category: 'convivencia', consent: true, at: at(ago(3), '14:00'),
+          text: { es: 'Ha ayudado en clase a entender una actividad, con mucha paciencia.', eu: 'Klasean jarduera bat ulertzen lagundu du, pazientzia handiz.' } },
+        { id: 'l2', studentId: 'A03', category: 'esfuerzo', consent: true, at: at(ago(2), '14:00'),
+          text: { es: 'Se ha esforzado mucho en participar en clase.', eu: 'Ahalegin handia egin du klasean parte hartzeko.' } }
+      ],
       achievement: {
         es: 'Esta semana el grupo se ha organizado para dejar el aula recogida cada día. ¡Buen trabajo en equipo!',
         eu: 'Aste honetan taldea ondo antolatu da gela egunero txukun uzteko. Talde-lan ederra!'
@@ -324,7 +267,7 @@
   }
 
   function empty() {
-    return { version: 4, seededOn: Dates.today(), touched: true, messages: [], responses: [], inquiries: [], attendance: {}, dates: [], done: {}, hidden: {}, achievement: { es: '', eu: '' } };
+    return { version: 5, seededOn: Dates.today(), touched: true, messages: [], responses: [], inquiries: [], attendance: {}, dates: [], done: {}, hidden: {}, achievements: [], achievement: { es: '', eu: '' } };
   }
 
   App.data = {

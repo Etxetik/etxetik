@@ -128,7 +128,7 @@
 
   function route() {
     var p = (location.hash || '').replace(/^#\/?/, '').split('/');
-    if (p[0] === 'tutor') return { view: 'tutor', section: p[1] || 'hoy', param: p[2] };
+    if (p[0] === 'tutor') return { view: 'tutor', section: p[1] || 'hoy', param: p[2], item: p[3] };
     if (p[0] === 'familia' && store.familyInfo(p[1])) return { view: 'familia', id: p[1], section: p[2] || 'mensajes' };
     return { view: 'entrada' };
   }
@@ -141,8 +141,8 @@
     var key = same && active && root.contains(active) ? active.getAttribute('data-key') : null;
     var y = window.scrollY;
     ui.stopSpeech();
-    App.family.leaving(r.view === 'familia' && r.section !== 'fechas' && r.section !== 'preguntar' ? r.id : null);
-    root.replaceChildren(r.view === 'tutor' ? App.tutor.view(r.section, r.param)
+    App.family.leaving(r.view === 'familia' ? r.id + '/' + r.section : null);
+    root.replaceChildren(r.view === 'tutor' ? App.tutor.view(r.section, r.param, r.item)
       : r.view === 'familia' ? App.family.view(r.id, r.section) : entry());
     document.body.setAttribute('data-vista', r.view);
     var h1 = root.querySelector('h1');
@@ -150,11 +150,14 @@
       : (r.view === 'familia' ? App.familyCode(r.id) : t('entrada.tutor')) + ' · ' + (h1 ? h1.textContent : '') + ' · ' + t('app.prototipo');
     if (key) { var el = root.querySelector('[data-key="' + key + '"]'); if (el) el.focus({ preventScroll: true }); }
     if (same) window.scrollTo(0, y);
+    App.family.watch();
   };
 
   function onRoute() {
     ui.closeDialog(true);
-    var first = lastHash === null;
+    var first = lastHash === null, r = route();
+    // Al salir de la redacción sin enviar, lo escrito se guarda como borrador.
+    var saved = !(r.view === 'tutor' && r.section === 'mensajes' && r.param === 'editor') && App.tutor.leaveEditor();
     App.render();
     lastHash = location.hash;
     if (!first) {
@@ -162,6 +165,7 @@
       var main = document.getElementById('contenido');
       if (main) main.focus({ preventScroll: true });
     }
+    if (saved) ui.announce(t('borr.guardado'));
   }
   App.go = function (hash) {
     if (location.hash === hash) App.render();

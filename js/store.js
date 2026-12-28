@@ -3,8 +3,9 @@
 (function () {
   'use strict';
   var App = window.App, D = App.data, Dates = App.dates;
-  var KEY = 'puente.datos.v4';          // datos de la app
-  var V3_KEY = 'puente.datos.v3';       // datos de versiones anteriores
+  var KEY = 'puente.datos.v5';          // datos de la app
+  var V4_KEY = 'puente.datos.v4';       // datos de versiones anteriores
+  var V3_KEY = 'puente.datos.v3';
   var V2_KEY = 'puente.datos.v2';
   var V1_KEY = 'puente.datos.v1';
   var PREFS_KEY = 'puente.pantalla.v1'; // preferencias de pantalla, aparte y sin registro de uso
@@ -34,7 +35,7 @@
     return !!s && s.version === version && ['messages', 'responses', 'inquiries', 'dates'].every(function (k) { return Array.isArray(s[k]); }) &&
       !!s.attendance && !!s.done && !!s.hidden && !!s.achievement;
   }
-  function valid(s) { return complete(s, 4); }
+  function valid(s) { return complete(s, 5) && Array.isArray(s.achievements); }
   // Convierte los datos de la versión 1 que alguien haya modificado, sin perder nada.
   function migrateV1(old) {
     if (!old || old.version !== 1 || !old.touched) return null;
@@ -105,11 +106,19 @@
     });
     return old;
   }
+  // De la versión 4 a la 5: aparecen los logros personales. No se inventa ninguno sobre datos ya usados.
+  function migrateV4(old) {
+    if (!complete(old, 4) || !old.touched) return null;
+    old.version = 5;
+    old.achievements = [];
+    return old;
+  }
   function read(key) {
     var text = rawGet(key);
     if (!text) return null;
     try { return JSON.parse(text); } catch (e) { return null; }
   }
+  function removeOld() { rawRemove(V4_KEY); rawRemove(V3_KEY); rawRemove(V2_KEY); rawRemove(V1_KEY); }
   function load() {
     if (!persistent) return memory || seedAndSave();
     var s = read(KEY);
@@ -119,10 +128,10 @@
     if (!s) {
       var migrated = null;
       try {
-        var v3 = read(V3_KEY);
-        migrated = migrateV3(v3 || migrateV2(read(V2_KEY) || migrateV1(read(V1_KEY))));
+        var v4 = read(V4_KEY);
+        migrated = migrateV4(v4 || migrateV3(read(V3_KEY) || migrateV2(read(V2_KEY) || migrateV1(read(V1_KEY)))));
       } catch (e) { /* datos dañados: se vuelve a los ejemplos */ }
-      rawRemove(V3_KEY); rawRemove(V2_KEY); rawRemove(V1_KEY);
+      removeOld();
       if (migrated) {
         memory = migrated;
         rawSet(KEY, JSON.stringify(migrated));
@@ -162,6 +171,16 @@
   // ¿La respuesta de un toque pide algo a la tutoría que aún no se ha atendido?
   function needsTutor(r) {
     return !!r.value && r.value !== 'entendido' && !r.attended && (r.value !== 'motivo' || !!r.clear);
+  }
+  var CATEGORIES = ['', 'esfuerzo', 'avance', 'convivencia'];
+  var RECENT_DAYS = 30;
+  // Logros compartidos de un alumno o alumna, del más reciente al más antiguo.
+  function achievementsOf(s, studentId) {
+    return s.achievements.filter(function (a) { return a.studentId === studentId && a.consent === true; }).reverse().sort(newestFirst('at'));
+  }
+  function draftState(s, id, rev) {
+    var m = s.messages.filter(function (x) { return x.id === id && x.status === 'pendiente'; })[0];
+    return !m ? 'ausente' : (m.rev || null) !== (rev || null) ? 'cambiado' : 'ok';
   }
   function newInquiry(fid, messageId, kind, text) {
     return { id: newId('c'), familyId: fid, messageId: messageId, kind: kind, text: String(text).slice(0, 500), at: now(), reply: null };
@@ -268,7 +287,12 @@
       dates: function () {
         return copy(load().dates.filter(function (d) { return d.familyId === null || d.familyId === fid; }).sort(byDate));
       },
-      achievement: function () { return copy(load().achievement); }
+      achievement: function () { return copy(load().achievement); },
+      // El último logro personal del alumno o la alumna de este perfil. No admite pedir el de otra persona.
+      personalAchievement: function () {
+        var own = family(fid), a = own && achievementsOf(load(), own.studentId)[0];
+        return a ? copy({ studentId: a.studentId, category: a.category, text: a.text }) : null;
+      }
     };
   }
 
@@ -278,21 +302,25 @@
     sent: function () { return tutor.messages().filter(function (m) { return m.status === 'enviado'; }).sort(newestFirst('sentAt')); },
     drafts: function () { return tutor.messages().filter(function (m) { return m.status === 'pendiente'; }).sort(newestFirst('createdAt')); },
     // Guarda como borrador. Los destinatarios salen del alumno: en custodia compartida, las dos personas.
+    // Si otra pestaña ha cambiado, enviado o borrado ese borrador, no se pisa: se guarda una copia.
     saveDraft: function (d) {
       return change(function (s) {
-        var m = d.id && s.messages.filter(function (x) { return x.id === d.id && x.status === 'pendiente'; })[0];
+        var state = d.id ? draftState(s, d.id, d.rev) : 'ok';
+        var m = d.id && state === 'ok' && s.messages.filter(function (x) { return x.id === d.id; })[0];
         if (!m) { m = { id: newId('m'), status: 'pendiente', createdAt: now(), sentAt: null }; s.messages.push(m); }
+        m.rev = newId('r'); m.updatedAt = now(); m.base = d.base || null;
         m.type = d.type; m.studentId = d.studentId || null; m.ai = !!d.ai;
         m.title = d.title; m.content = d.content; m.event = d.event || null;
         m.translation = d.translation || null; m.tr = d.tr || null; m.absenceDate = d.absenceDate || null;
         m.familyIds = (m.studentId ? familiesOf(m.studentId) : D.families).map(function (f) { return f.id; });
-        return m.id;
+        return { id: m.id, rev: m.rev, copied: state === 'ok' ? null : state };
       });
     },
+    draftState: function (id, rev) { return draftState(load(), id, rev); },
     send: function (id) {
       return change(function (s) {
         var m = s.messages.filter(function (x) { return x.id === id; })[0];
-        if (m && m.status === 'pendiente') { m.status = 'enviado'; m.sentAt = now(); delete m.tr; }
+        if (m && m.status === 'pendiente') { m.status = 'enviado'; m.sentAt = now(); delete m.tr; delete m.rev; delete m.base; delete m.updatedAt; }
       });
     },
     removeDraft: function (id) {
@@ -405,6 +433,28 @@
       return change(function (s) {
         s.achievement = { es: String(a.es || '').trim().slice(0, 200), eu: String(a.eu || '').trim().slice(0, 200) };
       });
+    },
+    /* Logros personales. Sin el acuerdo del alumno o la alumna no se comparte nada. */
+    achievements: function (studentId) { return copy(achievementsOf(load(), studentId)); },
+    shareAchievement: function (a) {
+      var text = { es: String(a.es || '').trim().slice(0, 200), eu: String(a.eu || '').trim().slice(0, 200) };
+      if (a.consent !== true || !student(a.studentId) || (!text.es && !text.eu)) return false;
+      return change(function (s) {
+        var x = a.id && s.achievements.filter(function (y) { return y.id === a.id && y.studentId === a.studentId; })[0];
+        if (a.id && !x) return false;
+        if (!x) { x = { id: newId('l'), studentId: a.studentId, at: now() }; s.achievements.push(x); }
+        x.text = text; x.consent = true;
+        x.category = CATEGORIES.indexOf(a.category) >= 0 ? a.category : '';
+        return x.id;
+      });
+    },
+    withdrawAchievement: function (id) {
+      return change(function (s) { s.achievements = s.achievements.filter(function (a) { return a.id !== id; }); });
+    },
+    // ¿Hay algún logro compartido en los últimos 30 días naturales (hoy incluido)?
+    recentAchievement: function (studentId) {
+      var a = achievementsOf(load(), studentId)[0];
+      return !!a && Dates.daysBetween(a.at.slice(0, 10), Dates.today()) < RECENT_DAYS;
     },
     // "Conviene contactar": reglas fijas que muestran el motivo, sin valorar a nadie.
     contacts: function () {
@@ -521,7 +571,7 @@
     setPref: function (k, v) { getPrefs()[k] = v; rawSet(PREFS_KEY, JSON.stringify(prefs)); },
     isEmpty: function () {
       var s = load();
-      return !s.messages.length && !s.dates.length && !s.inquiries.length && !s.achievement.es && !s.achievement.eu;
+      return !s.messages.length && !s.dates.length && !s.inquiries.length && !s.achievements.length && !s.achievement.es && !s.achievement.eu;
     },
     init: function (notify) {
       onFallback = notify;
@@ -533,7 +583,7 @@
     },
     // Borra de verdad lo guardado y deja la app vacía (no vuelve a cargar los ejemplos sola).
     erase: function () {
-      rawRemove(KEY); rawRemove(V3_KEY); rawRemove(V2_KEY); rawRemove(V1_KEY); rawRemove(PREFS_KEY);
+      rawRemove(KEY); removeOld(); rawRemove(PREFS_KEY);
       memory = D.empty();
       if (persistent) rawSet(KEY, JSON.stringify(memory));
     },

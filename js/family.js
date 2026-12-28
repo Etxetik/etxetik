@@ -10,8 +10,11 @@
   var openBox = {};       // cuadro de texto abierto en cada mensaje: { at, kind, back, id } (solo en memoria)
   var choosing = {};      // mensajes en los que se está cambiando la respuesta (solo en memoria)
   var dismissed = {};     // mensajes en los que la familia ha cerrado el cuadro sin escribir
-  var newShown = {};      // respuestas nuevas que la familia tiene a la vista
+  var shownNow = {};      // respuestas vistas en esta pantalla: se siguen marcando como nuevas hasta salir de ella
+  var screenKey = null;   // familia y apartado que se están mostrando
+  var observer = null, timers = {};
 
+  function isNew(c) { return !!c.reply && (!c.reply.seen || !!shownNow[c.id]); }
   function absence(m) { return m.type === 'falta' || m.type === 'retraso'; }
   function written(value) {
     var x = App.local(value);
@@ -92,6 +95,7 @@
           var sent = c.messageId ? api.write(c.messageId, c.kind, area.value) : api.ask(area.value.trim());
           if (!sent) return;
           done();
+          if (!c.messageId) return showSent(sent);
           focusOn('hilo-' + sent);
           return ui.announce(t('caja.enviada'));
         }
@@ -160,17 +164,107 @@
     return h('section', { class: 'hilo no-imprimir', 'aria-labelledby': 'hilo-titulo-' + m.id },
       h('h3', { id: 'hilo-titulo-' + m.id }, t('hilo.titulo')),
       h('ul', {}, items.map(function (c) {
-        var fresh = c.reply && !c.reply.seen;
+        var fresh = isNew(c);
         var label = t('hilo.' + c.kind, { fecha: Dates.long(c.at.slice(0, 10)) });
         var open = editing(key, c);
         return h('li', { id: 'hilo-' + c.id, tabindex: '-1' },
           h('p', { class: 'secundario' }, label),
           open ? editBox(api, key, c) : [written(c.text), editedTag(c)],
           c.reply
-            ? h('div', { class: 'respuesta-tutor' }, h('h4', {}, t('preg.respuesta')), fresh ? ui.tag(t('hilo.nueva'), 'info nueva') : null, written(c.reply.text))
+            ? replyBlock(c, 'h4', fresh)
             : [ui.tag(t('preg.pendiente'), 'pendiente'), open ? null : h('div', {}, editButton(api, key, c, label))]);
       })));
   }
+
+  // La respuesta de la tutoría. Las nuevas se marcan para saber cuándo han llegado a verse en pantalla.
+  function replyBlock(c, heading, fresh) {
+    return h('div', { class: 'respuesta-tutor', id: 'resp-' + c.id, tabindex: '-1', 'data-nueva': c.reply.seen ? null : c.id },
+      h(heading, {}, t('preg.respuesta')), fresh ? ui.tag(t('hilo.nueva'), 'info nueva') : null, written(c.reply.text));
+  }
+
+  /* ---------- Respuestas nuevas: aviso, marca del menú y cuándo dejan de serlo ---------- */
+  function unseen(api) {
+    return api.inquiries().filter(function (c) { return c.reply && !c.reply.seen; })
+      .sort(function (a, b) { return a.reply.at < b.reply.at ? 1 : a.reply.at > b.reply.at ? -1 : 0; });
+  }
+  function tabOf(c) { return c.messageId ? 'mensajes' : 'preguntar'; }
+  function notice(fid) {
+    var list = unseen(store.family(fid));
+    if (!list.length) return null;
+    var one = list.length === 1;
+    return h('section', { class: 'aviso-respuesta no-imprimir', 'aria-labelledby': 'aviso-respuesta-titulo' },
+      h('p', { id: 'aviso-respuesta-titulo' }, ui.icon('mensajes'), h('span', {}, one ? t('nueva.una') : t('nueva.varias', { n: list.length }))),
+      ui.button(t(one ? 'nueva.ver' : 'nueva.verUltima'), { class: 'boton principal', 'data-key': 'ver-respuesta', onclick: function () { goToReply(fid, list[0]); } }));
+  }
+  function goToReply(fid, c) {
+    var hash = '#/familia/' + fid + '/' + tabOf(c);
+    if (location.hash !== hash) App.go(hash);
+    markSeen(fid, c.id);
+    App.render();
+    var el = document.getElementById('resp-' + c.id);
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    el.scrollIntoView({ block: 'center' });
+  }
+  function markSeen(fid, id) {
+    shownNow[id] = fid;
+    store.family(fid).seen([id]);
+  }
+  function badge(fid, tab) {
+    var n = unseen(store.family(fid)).filter(function (c) { return tabOf(c) === tab; }).length;
+    return n ? h('span', { class: 'marca-nueva' }, n === 1 ? t('nueva.marca') : t('nueva.marcas', { n: n })) : null;
+  }
+  // Actualiza el aviso y el menú sin repintar la pantalla. Si el aviso está a la vista no se quita de golpe:
+  // desaparece al cambiar de pantalla. Si está fuera de la vista, se quita sin mover lo que se está leyendo.
+  function refreshNotice(fid) {
+    var old = document.querySelector('.aviso-respuesta');
+    if (!old) return;
+    var box = old.getBoundingClientRect();
+    if (box.bottom > 0 && box.top < window.innerHeight) return;
+    var mark = document.querySelector('.familia main > h1');
+    var before = mark.getBoundingClientRect().top;
+    var next = notice(fid);
+    if (next) old.replaceWith(next); else old.remove();
+    window.scrollBy(0, mark.getBoundingClientRect().top - before);
+    TABS.forEach(function (x) {
+      var link = document.querySelector('[data-key="nav-' + x.id + '"]'), mine = link.querySelector('.marca-nueva'), now = badge(fid, x.id);
+      if (mine) mine.remove();
+      if (now) link.appendChild(now);
+    });
+  }
+  function stopWatching() {
+    if (observer) observer.disconnect();
+    observer = null;
+    Object.keys(timers).forEach(function (id) { clearTimeout(timers[id]); });
+    timers = {};
+  }
+  // Una respuesta deja de ser «nueva» cuando se ha visto de verdad: en pantalla y durante un momento.
+  function watch() {
+    stopWatching();
+    if (!screenKey || !window.IntersectionObserver) return;
+    var fid = screenKey.split('/')[0];
+    var nav = document.querySelector('.nav-inferior');
+    var covered = nav && getComputedStyle(nav).position === 'fixed' ? nav.offsetHeight : 0;
+    observer = new window.IntersectionObserver(function (entries) {
+      entries.forEach(function (e) {
+        var id = e.target.getAttribute('data-nueva');
+        var visible = e.isIntersecting && (e.intersectionRatio >= 0.6 || e.intersectionRect.height >= window.innerHeight / 2);
+        if (!visible) { clearTimeout(timers[id]); delete timers[id]; return; }
+        if (timers[id]) return;
+        timers[id] = setTimeout(function () {
+          delete timers[id];
+          if (document.visibilityState !== 'visible' || !e.target.isConnected) return;
+          if (observer) observer.unobserve(e.target);
+          markSeen(fid, id);
+          refreshNotice(fid);
+        }, 600);
+      });
+    }, { rootMargin: '0px 0px -' + covered + 'px 0px', threshold: [0, 0.2, 0.4, 0.6, 0.8, 1] });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-nueva]'), function (el) {
+      if (!shownNow[el.getAttribute('data-nueva')]) observer.observe(el);
+    });
+  }
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') watch(); else stopWatching(); });
 
   // Qué versión del contenido se muestra: la elegida si existe; si no, la escrita.
   function pick(content, wanted) {
@@ -192,8 +286,7 @@
     var response = opts.api ? opts.api.response(m.id) || { value: null, clear: null } : null;
     var complete = !!(response && response.value && (response.value === 'entendido' || response.clear));
     var items = opts.api ? opts.api.inquiries().filter(function (c) { return c.messageId === m.id; }).reverse() : [];
-    var fresh = items.filter(function (c) { return c.reply && !c.reply.seen; });
-    fresh.forEach(function (c) { newShown[c.id] = opts.fid; });
+    var fresh = items.filter(isNew);
     card.appendChild(h('div', { class: 'mensaje-cabecera' },
       h('div', { class: 'mensaje-asunto' }, template ? App.picto(template.picto) : null,
         h(opts.preview ? 'h3' : 'h2', { id: id, lang: titleLang }, title)),
@@ -388,13 +481,20 @@
     return card;
   }
 
+  // Logro del grupo y, si lo hay, logro personal. Juntos en un solo bloque compacto para no
+  // empujar los mensajes. Sin logro personal no aparece nada de él.
   function achievement(api) {
-    var a = api.achievement(), has = !!(a.es || a.eu);
-    var x = has ? App.local(a) : null;
-    return h('section', { class: 'tarjeta logro', 'aria-labelledby': 'logro-titulo' },
-      h('h2', { id: 'logro-titulo' }, t('logro.titulo')),
-      has ? h('p', { class: 'texto-libre', lang: x.lang }, x.text) : h('p', { class: 'vacio' }, t('logro.vacio')),
-      has && x.missing ? h('p', { class: 'nota' }, t('logro.soloEn', { lengua: t('lengua.' + x.lang) })) : null);
+    var a = api.achievement(), has = !!(a.es || a.eu), own = api.personalAchievement();
+    function part(value) {
+      var x = App.local(value);
+      return [h('p', { class: 'texto-libre', lang: x.lang }, x.text), x.missing ? h('p', { class: 'nota' }, t('logro.soloEn', { lengua: t('lengua.' + x.lang) })) : null];
+    }
+    var group = [h('h2', { id: 'logro-titulo' }, t('logro.titulo')), has ? part(a) : h('p', { class: 'vacio' }, t('logro.vacio'))];
+    if (!own) return h('section', { class: 'tarjeta logro', 'aria-labelledby': 'logro-titulo' }, group);
+    return h('section', { class: 'tarjeta logro doble' },
+      h('div', { class: 'logro-personal no-imprimir' },
+        h('h2', {}, t('logros.personal') + ' · ' + App.studentCode(own.studentId)), part(own.text)),
+      has ? h('div', { class: 'logro-grupo' }, group) : null);
   }
 
   function messages(api, fid) {
@@ -421,6 +521,18 @@
     });
   }
 
+  // Tras enviar, la pregunta queda a la vista con su confirmación al lado. Sin aviso flotante.
+  function showSent(id) {
+    var el = document.getElementById('hilo-' + id);
+    el.focus({ preventScroll: true });
+    el.scrollIntoView({ block: 'start' });
+    ui.announce(t('preg.correcto') + '. ' + t('preg.correctoNota'), true);
+  }
+  function sentNote() {
+    return h('div', { class: 'confirmacion enviado' }, ui.icon('entendido'),
+      h('div', {}, h('p', { class: 'destacado' }, t('preg.correcto')), h('p', { class: 'nota-envio' }, t('preg.correctoNota'))));
+  }
+
   function ask(api, fid) {
     var error = h('p', { class: 'error', role: 'alert' });
     var area = h('textarea', {
@@ -438,10 +550,10 @@
           area.setAttribute('aria-invalid', 'true'); area.focus();
           return;
         }
-        api.ask(text);
+        var id = api.ask(text);
         delete pendingText[fid];
         App.render();
-        ui.announce(t('preg.enviada'));
+        showSent(id);
       }
     },
       h('label', { for: 'consulta' }, t('preg.etiqueta')),
@@ -456,9 +568,10 @@
         var label = t('preg.preguntaste', { fecha: Dates.long(c.at.slice(0, 10)) });
         return h('article', { class: 'tarjeta consulta', id: 'hilo-' + c.id, tabindex: '-1' },
           h('p', { class: 'secundario' }, label),
+          c.reply ? null : sentNote(),
           open ? editBox(api, key, c) : [written(c.text), editedTag(c)],
           c.reply
-            ? [h('div', { class: 'respuesta-tutor' }, h('h3', {}, t('preg.respuesta')), written(c.reply.text)),
+            ? [replyBlock(c, 'h3', isNew(c)),
               h('div', {}, ui.button(t('hilo.otro'), { 'data-key': 'otra-' + c.id, onclick: function () { focusOn('consulta'); } }))]
             : [ui.tag(t('preg.pendiente'), 'pendiente'), open ? null : h('div', {}, editButton(api, key, c, label))]);
       }) : h('p', { class: 'vacio' }, t('preg.vacio'))];
@@ -470,13 +583,12 @@
     { id: 'preguntar', icon: 'preguntar' }
   ];
 
-  // Una respuesta deja de ser «nueva» cuando la familia sale de sus mensajes.
-  function leaving(stillOn) {
-    Object.keys(newShown).forEach(function (id) {
-      if (newShown[id] === stillOn) return;
-      store.family(newShown[id]).seen([id]);
-      delete newShown[id];
-    });
+  // Al cambiar de pantalla, lo ya visto deja de marcarse como nuevo.
+  function leaving(next) {
+    if (next === screenKey) return;
+    screenKey = next;
+    shownNow = {};
+    stopWatching();
   }
 
   function view(fid, section) {
@@ -489,11 +601,11 @@
           h('p', { class: 'secundario' }, t('familia.de', { alumno: App.studentCode(info.studentId) }))),
         h('div', { class: 'barra-ajustes' }, App.settings(true))),
       h('main', { id: 'contenido', tabindex: '-1' },
-        h('h1', {}, t('tab.' + tab.id)), body),
+        notice(fid), h('h1', {}, t('tab.' + tab.id)), body),
       h('nav', { class: 'nav-inferior', 'aria-label': t('apartados') },
         TABS.map(function (x) {
           return h('a', { href: '#/familia/' + fid + '/' + x.id, 'aria-current': x === tab ? 'page' : null, 'data-key': 'nav-' + x.id },
-            ui.icon(x.icon), h('span', {}, t('tab.' + x.id)));
+            ui.icon(x.icon), h('span', {}, t('tab.' + x.id)), badge(fid, x.id));
         })));
   }
 
@@ -504,5 +616,5 @@
   }
   window.addEventListener('afterprint', clearPrint);
 
-  App.family = { view: view, messageCard: messageCard, leaving: leaving, reset: function () { pendingText = {}; showOriginal = {}; openBox = {}; choosing = {}; dismissed = {}; newShown = {}; } };
+  App.family = { view: view, messageCard: messageCard, leaving: leaving, watch: watch, reset: function () { pendingText = {}; showOriginal = {}; openBox = {}; choosing = {}; dismissed = {}; shownNow = {}; } };
 })();

@@ -179,10 +179,41 @@ form > * + * { margin-top: 12px; }
 .fecha div { min-width: 0; }
 .fecha div > * + * { margin-top: 6px; }
 .cuando::first-letter, .fecha-hoy::first-letter, .semana .dia span::first-letter, .lista.fechas p::first-letter { text-transform: uppercase; }
+.tarjeta.logro.doble { padding: 12px 14px; line-height: 1.4; font-size: .9em; }
+.tarjeta.logro.doble h2 { font-size: 1rem; }
+.tarjeta.logro.doble > * + * { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--borde); }
+.logro-personal h2 { color: var(--principal); }
+
+/* Aviso de respuesta nueva */
+.aviso-respuesta { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; background: var(--lila); border: 2px solid var(--principal); border-radius: 16px; padding: 12px 14px; }
+.aviso-respuesta p { display: flex; gap: 10px; align-items: center; font-weight: 700; flex: 1 1 14rem; min-width: 0; }
+.aviso-respuesta p span { min-width: 0; }
+.aviso-respuesta .boton { flex: 1 0 auto; max-width: 100%; }
+.marca-nueva { position: absolute; top: 2px; right: max(2px, calc(50% - 64px)); background: var(--urg-t); color: var(--tarjeta); border-radius: 999px; padding: 0 6px; font-size: min(.75rem, 3.4vw); font-weight: 700; line-height: 1.5; white-space: nowrap; }
+.respuesta-tutor { scroll-margin: 12px 0 96px; }
+
+/* Confirmación junto a la pregunta enviada */
+.confirmacion.enviado .icono .trazo { stroke: var(--ok-t); }
+.nota-envio { font-size: .85em; }
+.familia article.consulta { scroll-margin: 12px 0 96px; }
+
+/* Aviso sobre textos de IA, logros y guía de escritura (tutoría) */
+.aviso-ia { display: flex; gap: 10px; align-items: flex-start; }
+.aviso-ia > div { min-width: 0; }
+.aviso-ia .detalle-ia { font-weight: 400; font-size: .9em; }
+.aviso-ia .icono .trazo { stroke: var(--pen-t); }
+.aviso-ia .icono .tono { fill: transparent; }
+.partes { display: flex; flex-wrap: wrap; gap: 8px; }
+.partes a[aria-current="page"] { background: var(--principal); border-color: var(--principal); color: var(--sobre-principal); }
+.logros .lista-familias a { flex-wrap: wrap; }
+.logros-lista > li > div:first-child { flex: 1 1 14rem; min-width: 0; }
+.guia-facil { background: var(--destacada); border: 1px solid var(--borde); border-radius: 12px; padding: 12px 14px; font-size: .9375rem; }
+.guia-facil ul { list-style: disc; padding-left: 20px; margin-top: 4px; }
+
 .subtitulo { padding-top: 8px; }
 .respuesta-tutor { border-left: 4px solid var(--acento); background: var(--destacada); padding: 10px 14px; border-radius: 0 10px 10px 0; margin-top: 8px; }
 .nav-inferior { position: fixed; bottom: 0; left: 0; right: 0; display: flex; justify-content: center; background: var(--tarjeta); border-top: 1px solid var(--borde); z-index: 10; }
-.nav-inferior a { flex: 1; min-width: 0; overflow: hidden; max-width: 13rem; min-height: 64px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; text-decoration: none; font-size: min(1rem, 5vw); font-weight: 600; color: var(--secundario); border-top: 4px solid transparent; }
+.nav-inferior a { position: relative; flex: 1; min-width: 0; overflow: hidden; max-width: 13rem; min-height: 64px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; text-decoration: none; font-size: min(1rem, 5vw); font-weight: 600; color: var(--secundario); border-top: 4px solid transparent; }
 .nav-inferior a[aria-current="page"] { color: var(--principal); border-top-color: var(--acento); background: var(--destacada); }
 
 /* Tutoría: marco */
@@ -283,11 +314,6 @@ details .contactos { margin-top: 8px; }
 .editor { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
 .vista-previa { min-width: 0; }
 .vista-previa > * + * { margin-top: 12px; }
-.sugerencia { border: 2px dashed var(--acento); border-radius: 12px; padding: 14px; }
-.sugerencia > * + * { margin-top: 10px; }
-.sugerencia h3 { display: flex; gap: 8px; align-items: center; }
-.sugerencia dt { font-weight: 600; font-size: .875rem; }
-.sugerencia dd { margin: 0 0 6px; }
 .etiqueta-ia { background: var(--pen-f); color: var(--pen-t); border: 1px solid var(--pen-t); border-radius: 8px; padding: 6px 10px; font-weight: 600; }
 .familias { display: grid; grid-template-columns: 17rem minmax(0, 1fr); gap: 16px; align-items: start; }
 .lista-familias { padding: 8px; max-height: 75vh; overflow-y: auto; }
