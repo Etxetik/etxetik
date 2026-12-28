@@ -3,12 +3,15 @@
 (function () {
   'use strict';
   var App = window.App, D = App.data, Dates = App.dates;
-  var KEY = 'puente.datos.v5';          // datos de la app
+  var KEY = 'puente.datos.v6';          // datos de la app
+  var V5_KEY = 'puente.datos.v5';
   var V4_KEY = 'puente.datos.v4';       // datos de versiones anteriores
   var V3_KEY = 'puente.datos.v3';
   var V2_KEY = 'puente.datos.v2';
   var V1_KEY = 'puente.datos.v1';
   var PREFS_KEY = 'puente.pantalla.v1'; // preferencias de pantalla, aparte y sin registro de uso
+  var DRAWINGS_KEY = 'puente.dibujos.v1'; // «Ver con dibujos» de cada perfil de familia en este dispositivo
+  var drawings = null;
 
   var persistent = true, memory = null, onFallback = function () {};
 
@@ -35,7 +38,7 @@
     return !!s && s.version === version && ['messages', 'responses', 'inquiries', 'dates'].every(function (k) { return Array.isArray(s[k]); }) &&
       !!s.attendance && !!s.done && !!s.hidden && !!s.achievement;
   }
-  function valid(s) { return complete(s, 5) && Array.isArray(s.achievements); }
+  function valid(s) { return complete(s, 6) && Array.isArray(s.achievements); }
   // Convierte los datos de la versión 1 que alguien haya modificado, sin perder nada.
   function migrateV1(old) {
     if (!old || old.version !== 1 || !old.touched) return null;
@@ -113,12 +116,24 @@
     old.achievements = [];
     return old;
   }
+  // De la versión 5 a la 6: los mensajes pueden llevar dibujos. Solo se añaden donde el texto es el preparado.
+  function migrateV5(old) {
+    if (!complete(old, 5) || !Array.isArray(old.achievements) || !old.touched) return null;
+    old.version = 6;
+    old.messages.forEach(function (m) {
+      var found = null;
+      try { found = D.recognise(m); } catch (e) { /* mensaje dañado: se queda sin dibujos */ }
+      m.pictos = found ? found.pictos : [];
+      m.pictoDates = found ? found.pictoDates : {};
+    });
+    return old;
+  }
   function read(key) {
     var text = rawGet(key);
     if (!text) return null;
     try { return JSON.parse(text); } catch (e) { return null; }
   }
-  function removeOld() { rawRemove(V4_KEY); rawRemove(V3_KEY); rawRemove(V2_KEY); rawRemove(V1_KEY); }
+  function removeOld() { rawRemove(V5_KEY); rawRemove(V4_KEY); rawRemove(V3_KEY); rawRemove(V2_KEY); rawRemove(V1_KEY); }
   function load() {
     if (!persistent) return memory || seedAndSave();
     var s = read(KEY);
@@ -128,8 +143,8 @@
     if (!s) {
       var migrated = null;
       try {
-        var v4 = read(V4_KEY);
-        migrated = migrateV4(v4 || migrateV3(read(V3_KEY) || migrateV2(read(V2_KEY) || migrateV1(read(V1_KEY)))));
+        var v5 = read(V5_KEY);
+        migrated = migrateV5(v5 || migrateV4(read(V4_KEY) || migrateV3(read(V3_KEY) || migrateV2(read(V2_KEY) || migrateV1(read(V1_KEY))))));
       } catch (e) { /* datos dañados: se vuelve a los ejemplos */ }
       removeOld();
       if (migrated) {
@@ -205,7 +220,8 @@
       messages: function () {
         // Sin la lista de destinatarios: una familia no necesita saber quién más lo recibe.
         return load().messages.filter(receives).sort(newestFirst('sentAt')).map(function (m) {
-          return copy({ id: m.id, type: m.type, title: m.title, content: m.content, ai: m.ai, translation: m.translation || null, sentAt: m.sentAt });
+          return copy({ id: m.id, type: m.type, title: m.title, content: m.content, ai: m.ai, translation: m.translation || null, sentAt: m.sentAt,
+            pictos: m.pictos || [], pictoDates: m.pictoDates || {} });
         });
       },
       response: function (messageId) {
@@ -312,6 +328,7 @@
         m.type = d.type; m.studentId = d.studentId || null; m.ai = !!d.ai;
         m.title = d.title; m.content = d.content; m.event = d.event || null;
         m.translation = d.translation || null; m.tr = d.tr || null; m.absenceDate = d.absenceDate || null;
+        m.pictos = copy(d.pictos || []); m.pictoDates = copy(d.pictoDates || {});
         m.familyIds = (m.studentId ? familiesOf(m.studentId) : D.families).map(function (f) { return f.id; });
         return { id: m.id, rev: m.rev, copied: state === 'ok' ? null : state };
       });
@@ -548,6 +565,15 @@
     return prefs;
   }
 
+  /* ---------- «Ver con dibujos» ----------
+     Se guarda aparte, por perfil de familia. No está en los datos ni en las consultas de la tutoría. */
+  function getDrawings() {
+    if (!drawings) {
+      try { drawings = JSON.parse((persistent && rawGet(DRAWINGS_KEY)) || '{}') || {}; } catch (e) { drawings = {}; }
+    }
+    return drawings;
+  }
+
   // Etiquetas que describen un asunto pendiente sobre un mensaje.
   App.itemTags = function (x) {
     var out = [];
@@ -569,6 +595,13 @@
     familiesOf: familiesOf,
     prefs: getPrefs,
     setPref: function (k, v) { getPrefs()[k] = v; rawSet(PREFS_KEY, JSON.stringify(prefs)); },
+    drawings: function (fid) { return getDrawings()[fid] === true; },
+    setDrawings: function (fid, on) {
+      if (persistent) drawings = null;  // relee: otra pestaña puede haber cambiado otro perfil
+      var all = getDrawings();
+      if (on) all[fid] = true; else delete all[fid];
+      if (persistent) rawSet(DRAWINGS_KEY, JSON.stringify(all));
+    },
     isEmpty: function () {
       var s = load();
       return !s.messages.length && !s.dates.length && !s.inquiries.length && !s.achievements.length && !s.achievement.es && !s.achievement.eu;
@@ -583,7 +616,8 @@
     },
     // Borra de verdad lo guardado y deja la app vacía (no vuelve a cargar los ejemplos sola).
     erase: function () {
-      rawRemove(KEY); removeOld(); rawRemove(PREFS_KEY);
+      rawRemove(KEY); removeOld(); rawRemove(PREFS_KEY); rawRemove(DRAWINGS_KEY);
+      drawings = {};
       memory = D.empty();
       if (persistent) rawSet(KEY, JSON.stringify(memory));
     },

@@ -184,6 +184,58 @@ form > * + * { margin-top: 12px; }
 .tarjeta.logro.doble > * + * { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--borde); }
 .logro-personal h2 { color: var(--principal); }
 
+/* «Ver con dibujos» */
+.familia-cabecera .ajustes-grupo { display: contents; }
+.familia .familia-cabecera .barra-ajustes { gap: 8px 6px; font-size: .875rem; }
+.familia .familia-cabecera .barra-ajustes .boton { padding: 8px 8px; }
+.familia .familia-cabecera .barra-ajustes .boton.dibujos { flex: 0 1 auto; flex-wrap: wrap; gap: 0 3px; padding: 2px 3px; font-size: .75rem; line-height: 1.15; }
+.boton.dibujos span { width: 4.8em; max-width: 100%; overflow-wrap: anywhere; }
+html[lang="eu"] .boton.dibujos span { width: 6.4em; }
+/* En pantallas muy estrechas, en euskera el dibujo va encima para que quepa junto a A+ */
+@media (max-width: 380px) {
+  html[lang="eu"] .familia .familia-cabecera .barra-ajustes .boton.dibujos { flex-direction: column; flex-wrap: nowrap; gap: 0; padding: 0 2px; line-height: 1.05; }
+  html[lang="eu"] .boton.dibujos .picto { width: 19px; height: 19px; }
+}
+.boton.dibujos .picto { width: 22px; height: 22px; }
+.boton.dibujos .icono { width: 16px; height: 16px; position: absolute; top: -7px; right: -1px; background: var(--tarjeta); border: 2px solid var(--principal); border-radius: 50%; }
+.boton.dibujos { position: relative; }
+.boton.dibujos[aria-pressed="true"] { background: var(--principal); border-color: var(--principal); color: var(--sobre-principal); }
+.boton.dibujos[aria-pressed="true"] .picto .trazo { stroke: var(--sobre-principal); }
+.boton.dibujos[aria-pressed="true"] .picto .tono { fill: transparent; }
+.boton.dibujos .icono .trazo { stroke-width: 3; }
+.entrada-dibujos { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.entrada .entrada-dibujos .boton { min-height: 48px; }
+.entrada-dibujos p { flex: 1 1 12rem; min-width: 0; }
+.dibujos-mensaje { border: 2px solid var(--principal); border-radius: 12px; padding: 10px 8px; }
+.familia .dibujos-titulo, .dibujos-titulo { font-size: 1rem; color: var(--principal); margin-bottom: 8px; }
+.dibujos-mensaje ol { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 5rem), 1fr)); gap: 12px 6px; }
+.paso { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; text-align: center; line-height: 1.25; }
+.paso-num { display: inline-flex; align-items: center; justify-content: center; min-width: 1.6em; height: 1.6em; border: 2px solid var(--principal); border-radius: 999px; font-weight: 700; font-size: .875rem; color: var(--principal); }
+.paso .picto { width: 80px; height: 80px; max-width: 100%; }
+.paso .rotulo { font-weight: 700; font-size: .9375rem; max-width: 100%; overflow-wrap: anywhere; -webkit-hyphens: auto; hyphens: auto; }
+.dato { display: block; font-size: .875rem; max-width: 100%; overflow-wrap: anywhere; }
+.dato > span { display: block; }
+.cifra-dia { fill: var(--principal); font: 700 21px Inter, system-ui, Arial, sans-serif; }
+.picto .aguja-hora { stroke-width: 4; }
+.fecha-dibujos { display: flex; flex-wrap: wrap; gap: 8px 16px; text-align: center; }
+.fecha-dibujos > span { display: flex; flex-direction: column; align-items: center; min-width: 0; }
+.fecha-dibujos .picto { width: 80px; height: 80px; }
+.logro-nombre { display: flex; align-items: center; gap: 6px; }
+.logro-nombre span { min-width: 0; }
+.logro-nombre .picto { width: 28px; height: 28px; margin: -3px 0; }
+.boton .picto + span { min-width: 0; }
+
+/* Editor: «Dibujos del mensaje» */
+.dibujos-editor { border: 1px solid var(--borde-campo); border-radius: 12px; padding: 14px; }
+.dibujos-editor > * + * { margin-top: 10px; }
+.elegidos > li { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 0; border-top: 1px solid var(--borde); }
+.elegidos .picto { width: 48px; height: 48px; }
+.elegidos .campo { flex: 1 1 10rem; }
+.paleta { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 7rem), 1fr)); gap: 6px; }
+.paleta .boton { width: 100%; height: 100%; flex-direction: column; gap: 4px; padding: 6px 4px; font-size: .8125rem; }
+.paleta .boton .picto { width: 44px; height: 44px; }
+.paleta .boton:disabled { opacity: .55; cursor: default; }
+
 /* Aviso de respuesta nueva */
 .aviso-respuesta { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; background: var(--lila); border: 2px solid var(--principal); border-radius: 16px; padding: 12px 14px; }
 .aviso-respuesta p { display: flex; gap: 10px; align-items: center; font-weight: 700; flex: 1 1 14rem; min-width: 0; }
@@ -407,6 +459,11 @@ div.consulta > * + * { margin-top: 8px; }
   .mensaje-cabecera .etiqueta { display: none; }
   .picto .trazo { stroke: #000; }
   .picto .tono { fill: none; }
+  .cifra-dia { fill: #000; }
+  .paso { break-inside: avoid; }
+  .dibujos-mensaje { break-inside: avoid; }
+  /* Ni logros ni textos propios en el papel */
+  .familia .logro, .familia article.consulta, .familia form { display: none !important; }
   body.imprime-uno .familia main > *:not(.para-imprimir), body.imprime-uno .familia-cabecera { display: none !important; }
   body.imprime-uno .para-imprimir { border: 0; padding: 0; margin: 0; }
 }

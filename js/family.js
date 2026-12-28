@@ -54,13 +54,23 @@
     if (!focusOn(state.back)) focusOn(state.at === 'editar' ? 'hilo-' + state.id : 'cambiar-resp-' + key.split('|')[1]);
   }
 
+  // Botón con su dibujo delante. El dibujo es decorativo: el texto ya dice lo mismo.
+  function pictoButton(picto, label, attrs) {
+    var el = ui.button(label, attrs);
+    el.insertBefore(App.picto(picto), el.firstChild);
+    return el;
+  }
+  function sendButton(attrs, label) {
+    return h('button', attrs, App.picto('enviar'), h('span', {}, label));
+  }
+
   /* ---------- Corregir un texto enviado ---------- */
   function editing(key, c) {
     var state = openBox[key];
     return !!state && state.at === 'editar' && state.id === c.id;
   }
   function editButton(api, key, c, label) {
-    return ui.button(t('editar.boton'), { class: 'boton no-imprimir', 'aria-label': t('editar.botonDe', { texto: label }), 'data-key': 'corregir-' + c.id, onclick: function () {
+    return pictoButton('corregir', t('editar.boton'), { class: 'boton no-imprimir', 'aria-label': t('editar.botonDe', { texto: label }), 'data-key': 'corregir-' + c.id, onclick: function () {
       var now = api.inquiries().filter(function (x) { return x.id === c.id; })[0];
       if (!now || now.reply) {
         App.render();
@@ -117,7 +127,8 @@
       c.kind === 'motivo' ? h('p', { class: 'nota' }, t('caja.oficial')) : null,
       area, error,
       h('div', { class: 'acciones' },
-        h('button', { type: 'submit', class: 'boton principal', 'data-key': 'guardar-' + c.id }, t(late ? 'editar.nuevo' : 'editar.guardar')),
+        late ? sendButton({ type: 'submit', class: 'boton principal', 'data-key': 'guardar-' + c.id }, t('editar.nuevo'))
+          : h('button', { type: 'submit', class: 'boton principal', 'data-key': 'guardar-' + c.id }, t('editar.guardar')),
         ui.button(t('cancelar'), { 'data-key': 'cancelar-' + c.id, onclick: function () { closeBox(key); } })));
   }
   function editedTag(c) { return c.edited ? h('p', {}, ui.tag(t('editar.corregido'), 'info corregido')) : null; }
@@ -156,7 +167,7 @@
       state.kind === 'motivo' ? h('p', { class: 'nota' }, t('caja.oficial')) : null,
       area, error,
       h('div', { class: 'acciones' },
-        h('button', { type: 'submit', class: 'boton principal', 'data-key': 'enviar-' + m.id }, t('caja.enviar')),
+        sendButton({ type: 'submit', class: 'boton principal', 'data-key': 'enviar-' + m.id }, t('caja.enviar')),
         ui.button(t('cancelar'), { 'data-key': 'cancelar-' + m.id, onclick: function () { closeBox(key); } })));
   }
   // Lo que la familia ha escrito sobre este mensaje, con la respuesta de la tutoría debajo de cada texto.
@@ -293,6 +304,9 @@
       opts.preview ? null : h('span', { class: 'etiquetas' },
         fresh.length ? ui.tag(t('hilo.nueva'), 'info nueva') : null,
         ui.tag(t(complete ? 'msg.respondido' : response.value ? 'msg.incompleto' : 'msg.sinResponder'), complete ? 'correcto' : 'pendiente'))));
+    // «Ver con dibujos»: lo primero del mensaje. La familia lo decide; en las vistas previas lo pide la tutoría.
+    var pictured = opts.pictos ? App.sequence(m.pictos, m.pictoDates, wanted, opts.preview ? 'h4' : 'h3') : null;
+    if (pictured) card.appendChild(pictured);
     if (m.sentAt) card.appendChild(h('p', { class: 'secundario' }, w('msg.enviadoEl', { fecha: Dates.long(m.sentAt.slice(0, 10), wanted) })));
     if (v.missing) card.appendChild(h('p', { class: 'nota' }, w('msg.soloEn', { lengua: w('lengua.' + v.lang) })));
     if (m.ai) card.appendChild(h('p', { class: 'nota ia' }, ui.icon('ia'), h('span', {}, w('msg.ia'))));
@@ -411,7 +425,7 @@
     var motivoSent = items.some(function (c) { return c.kind === 'motivo'; });
     var reasonOpen = !!state && state.at === 'motivo';
     var reason = absence(m) && (reasonOpen || open || (complete && !motivoSent && !state)) ? h('div', { class: 'motivo' },
-      ui.button(t('msg.contarMotivo'), { class: 'boton respuesta', 'aria-expanded': reasonOpen ? 'true' : 'false', 'data-key': 'motivo-' + m.id, onclick: function () {
+      pictoButton('escribir', t('msg.contarMotivo'), { class: 'boton respuesta', 'aria-expanded': reasonOpen ? 'true' : 'false', 'data-key': 'motivo-' + m.id, onclick: function () {
         if (reasonOpen) return closeBox(key);
         openAt(key, m.id, 'motivo', 'motivo', 'motivo-' + m.id);
       } }),
@@ -428,7 +442,7 @@
       var clearNow = needsClarity && response.clear;
       area.appendChild(h('div', { class: 'confirmacion' }, App.picto(value === 'motivo' ? 'hacer' : value),
         h('div', {}, h('p', {}, t('answer.' + value + 'Hecho')), clearNow ? h('p', {}, t('claro.' + response.clear + 'Hecho')) : null)));
-      area.appendChild(ui.button(t('msg.cambiar'), { class: 'boton cambiar', 'data-key': 'cambiar-resp-' + m.id, onclick: function () {
+      area.appendChild(pictoButton('cambiar', t('msg.cambiar'), { class: 'boton cambiar', 'data-key': 'cambiar-resp-' + m.id, onclick: function () {
         choosing[key] = true;
         if (state && state.at !== 'hilo' && state.at !== 'editar') delete openBox[key];
         App.render();
@@ -448,7 +462,7 @@
         area.appendChild(h('div', { class: 'claridad', role: 'group', 'aria-labelledby': questionId, tabindex: '-1', 'data-key': 'claridad-' + m.id },
           h('p', { id: questionId, class: 'pregunta-claridad' }, t('msg.claro')),
           h('div', { class: 'si-no' }, ['si', 'no'].map(function (v) {
-            return choice('claro-' + m.id + '-' + v, response.clear === v, null, t('claro.' + v), function () { clarify(v); });
+            return choice('claro-' + m.id + '-' + v, response.clear === v, v === 'si' ? 'claroSi' : 'claroNo', t('claro.' + v), function () { clarify(v); });
           }))));
       }
     }
@@ -456,7 +470,7 @@
     if (!open && !choosing[key] && needsClarity && response.clear) {
       var clarityBox = box('claro');
       if (clarityBox) area.appendChild(clarityBox);
-      else if (!items.length && !state) area.appendChild(ui.button(t('msg.escribirPregunta'), { 'data-key': 'preguntar-' + m.id, onclick: function () {
+      else if (!items.length && !state) area.appendChild(pictoButton('escribirMas', t('msg.escribirPregunta'), { 'data-key': 'preguntar-' + m.id, onclick: function () {
         openAt(key, m.id, 'claro', 'duda', 'preguntar-' + m.id);
       } }));
     }
@@ -470,7 +484,7 @@
       var replied = items.some(function (c) { return c.reply; });
       // Con la pregunta de claridad pendiente, ese es el único paso siguiente (salvo que ya haya respuesta).
       if (replied || !needsClarity || response.clear) card.appendChild(h('div', { class: 'no-imprimir' },
-        ui.button(t('hilo.otro'), { 'aria-expanded': state && state.at === 'hilo' ? 'true' : 'false', 'data-key': 'otra-' + m.id, onclick: function () {
+        pictoButton('escribirMas', t('hilo.otro'), { 'aria-expanded': state && state.at === 'hilo' ? 'true' : 'false', 'data-key': 'otra-' + m.id, onclick: function () {
           if (state && state.at === 'hilo') return closeBox(key);
           openAt(key, m.id, 'hilo', last, 'otra-' + m.id);
         } }),
@@ -489,23 +503,30 @@
       var x = App.local(value);
       return [h('p', { class: 'texto-libre', lang: x.lang }, x.text), x.missing ? h('p', { class: 'nota' }, t('logro.soloEn', { lengua: t('lengua.' + x.lang) })) : null];
     }
-    var group = [h('h2', { id: 'logro-titulo' }, t('logro.titulo')), has ? part(a) : h('p', { class: 'vacio' }, t('logro.vacio'))];
+    var group = [h('h2', { id: 'logro-titulo', class: 'logro-nombre' }, App.picto('logroGrupo'), h('span', {}, t('logro.titulo'))), has ? part(a) : h('p', { class: 'vacio' }, t('logro.vacio'))];
     if (!own) return h('section', { class: 'tarjeta logro', 'aria-labelledby': 'logro-titulo' }, group);
     return h('section', { class: 'tarjeta logro doble' },
       h('div', { class: 'logro-personal no-imprimir' },
-        h('h2', {}, t('logros.personal') + ' · ' + App.studentCode(own.studentId)), part(own.text)),
+        h('h2', { class: 'logro-nombre' }, App.picto('logroPersonal'), h('span', {}, t('logros.personal') + ' · ' + App.studentCode(own.studentId))), part(own.text)),
       has ? h('div', { class: 'logro-grupo' }, group) : null);
   }
 
   function messages(api, fid) {
     var list = api.messages();
     return [achievement(api)].concat(list.length
-      ? list.map(function (m) { return messageCard(m, App.lang, { api: api, fid: fid }); })
+      ? list.map(function (m) { return messageCard(m, App.lang, { api: api, fid: fid, pictos: store.drawings(fid) }); })
       : [h('p', { class: 'vacio' }, t('mensajes.vacio'))]);
   }
 
   var KIND_PICTO = { reunion: 'reunion', cita: 'hablar', otra: 'cuando' };
-  function dates(api) {
+  // Hoja del calendario y, si hay hora, reloj. Son decorativos: la fecha está escrita al lado.
+  function dateDrawings(d) {
+    var day = Dates.parse(d.date);
+    return h('div', { class: 'fecha-dibujos', 'aria-hidden': 'true' },
+      h('span', {}, App.leaf(d.date), h('span', { class: 'dato' }, t('dia.' + day.getDay()) + ' ' + t('mesn.' + day.getMonth()))),
+      d.time ? h('span', {}, App.clock(d.time), h('span', { class: 'dato' }, d.time)) : null);
+  }
+  function dates(api, fid) {
     var today = Dates.today();
     var list = api.dates().filter(function (d) { return d.date >= today; });
     if (!list.length) return [h('p', { class: 'vacio' }, t('fechas.vacio'))];
@@ -515,6 +536,7 @@
       return h('article', { class: 'tarjeta fecha' }, App.picto(KIND_PICTO[d.kind] || 'cuando'),
         h('div', {},
           h('h2', { lang: title.lang }, title.text),
+          store.drawings(fid) ? dateDrawings(d) : null,
           h('p', { class: 'cuando' }, d.time ? t('fechas.aLas', { fecha: day, hora: d.time }) : day),
           title.missing ? h('p', { class: 'nota' }, t('fechas.soloEn', { lengua: t('lengua.' + title.lang) })) : null,
           ui.tag(t(d.familyId ? 'fechas.soloTi' : 'fechas.grupo'), 'info')));
@@ -560,7 +582,7 @@
       h('p', { class: 'secundario' }, t('preg.solo')),
       privacy('consulta-aviso'),
       area, error,
-      h('button', { type: 'submit', class: 'boton principal grande', 'data-key': 'enviar-consulta' }, t('preg.enviar')));
+      sendButton({ type: 'submit', class: 'boton principal grande', 'data-key': 'enviar-consulta' }, t('preg.enviar')));
     var list = api.inquiries().filter(function (c) { return !c.messageId; });
     return [form, h('h2', { class: 'subtitulo' }, t('preg.anteriores')),
       list.length ? list.map(function (c) {
@@ -572,7 +594,7 @@
           open ? editBox(api, key, c) : [written(c.text), editedTag(c)],
           c.reply
             ? [replyBlock(c, 'h3', isNew(c)),
-              h('div', {}, ui.button(t('hilo.otro'), { 'data-key': 'otra-' + c.id, onclick: function () { focusOn('consulta'); } }))]
+              h('div', {}, pictoButton('escribirMas', t('hilo.otro'), { 'data-key': 'otra-' + c.id, onclick: function () { focusOn('consulta'); } }))]
             : [ui.tag(t('preg.pendiente'), 'pendiente'), open ? null : h('div', {}, editButton(api, key, c, label))]);
       }) : h('p', { class: 'vacio' }, t('preg.vacio'))];
   }
@@ -594,12 +616,17 @@
   function view(fid, section) {
     var info = store.familyInfo(fid), api = store.family(fid);
     var tab = TABS.filter(function (x) { return x.id === section; })[0] || TABS[0];
-    var body = tab.id === 'fechas' ? dates(api) : tab.id === 'preguntar' ? ask(api, fid) : messages(api, fid);
+    var body = tab.id === 'fechas' ? dates(api, fid) : tab.id === 'preguntar' ? ask(api, fid) : messages(api, fid);
     return h('div', { class: 'familia' },
       h('header', { class: 'familia-cabecera' },
         h('div', {}, h('p', { class: 'saludo' }, t('familia.hola', { familia: App.familyCode(fid) })),
           h('p', { class: 'secundario' }, t('familia.de', { alumno: App.studentCode(info.studentId) }))),
-        h('div', { class: 'barra-ajustes' }, App.settings(true))),
+        h('div', { class: 'barra-ajustes' }, App.settings(true, App.drawingsButton(store.drawings(fid), function () {
+          var on = !store.drawings(fid);
+          store.setDrawings(fid, on);
+          App.render();
+          ui.announce(t(on ? 'dib.on' : 'dib.off'));
+        })))),
       h('main', { id: 'contenido', tabindex: '-1' },
         notice(fid), h('h1', {}, t('tab.' + tab.id)), body),
       h('nav', { class: 'nav-inferior', 'aria-label': t('apartados') },

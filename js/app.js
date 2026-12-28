@@ -6,6 +6,7 @@
   var lastHash = null;
   var SIZES = ['100%', '125%', '150%'];
   var noMemory = false;
+  var drawingsOnEntry = false;  // elegido en la pantalla de entrada para el perfil que se abra (solo en memoria)
 
   // Aplica al documento las preferencias de pantalla.
   function applyPrefs() {
@@ -64,10 +65,15 @@
   App.switchLink = function () {
     return h('a', { class: 'boton', href: '#/entrada', 'data-key': 'cambiar' }, ui.icon('perfil'), h('span', {}, t('perfil.cambiar')));
   };
+  // «Ver con dibujos»: el dibujo, el texto y, si está puesto, una marca (no solo el color).
+  App.drawingsButton = function (on, toggle) {
+    return h('button', { type: 'button', class: 'boton dibujos', 'aria-pressed': on ? 'true' : 'false', 'data-key': 'dibujos', onclick: toggle },
+      App.picto('dibujos'), h('span', {}, t('dib.ver')), on ? ui.icon('entendido') : null);
+  };
   // Controles de pantalla, siempre en el mismo orden: lengua y letra, y después contraste y perfil.
-  App.settings = function (withSwitch) {
+  App.settings = function (withSwitch, extra) {
     return [
-      h('div', { class: 'ajustes-grupo' }, App.languageSelector(), App.sizeButton()),
+      h('div', { class: 'ajustes-grupo' }, App.languageSelector(), App.sizeButton(), extra || null),
       h('div', { class: 'ajustes-grupo' }, App.contrastButton(), withSwitch ? App.switchLink() : null)
     ];
   };
@@ -86,7 +92,7 @@
   }
   function erase() {
     ui.confirm(t('borrar.boton'), t('borrar.texto'), t('borrar.si'), function () {
-      store.erase(); resetViews(); App.render();
+      store.erase(); resetViews(); drawingsOnEntry = false; App.render();
       ui.dialog(t('borrar.hechoTitulo'), [
         h('p', {}, t('borrar.hechoTexto')),
         h('div', { class: 'acciones' },
@@ -118,8 +124,16 @@
         h('a', { class: 'perfil tutor-perfil', href: '#/tutor/hoy', 'data-key': 'perfil-tutor' },
           ui.icon('faltas'), h('span', {}, h('strong', {}, t('entrada.tutor')), h('span', {}, t('entrada.tutorNota')))),
         h('h3', {}, t('entrada.familias')),
+        h('div', { class: 'entrada-dibujos' },
+          App.drawingsButton(drawingsOnEntry, function () {
+            drawingsOnEntry = !drawingsOnEntry;
+            App.render();
+            ui.announce(t(drawingsOnEntry ? 'dib.on' : 'dib.off'));
+          }),
+          h('p', { class: 'secundario' }, t('dib.entrada'))),
         h('ul', { class: 'perfiles' }, D.sampleFamilies.map(function (id) {
-          return h('li', {}, h('a', { class: 'perfil', href: '#/familia/' + id + '/mensajes', 'data-key': 'perfil-' + id },
+          return h('li', {}, h('a', { class: 'perfil', href: '#/familia/' + id + '/mensajes', 'data-key': 'perfil-' + id,
+            onclick: function () { if (drawingsOnEntry) store.setDrawings(id, true); } },
             ui.icon('familias'), h('span', {}, h('strong', {}, App.familyCode(id)), h('span', {}, note(id)))));
         })),
         h('p', { class: 'secundario' }, t('entrada.real')),
@@ -141,6 +155,7 @@
     var key = same && active && root.contains(active) ? active.getAttribute('data-key') : null;
     var y = window.scrollY;
     ui.stopSpeech();
+    if (r.view !== 'entrada') drawingsOnEntry = false;
     App.family.leaving(r.view === 'familia' ? r.id + '/' + r.section : null);
     root.replaceChildren(r.view === 'tutor' ? App.tutor.view(r.section, r.param, r.item)
       : r.view === 'familia' ? App.family.view(r.id, r.section) : entry());

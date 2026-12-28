@@ -43,7 +43,7 @@
     saveTimer = setTimeout(flush, 600);
   }
   function empty(d) {
-    return d.type === 'libre' && !d.studentId && PARTS.every(function (p) { return !d.fields[p].trim() && !(d.tr && d.tr.fields[p].trim()); });
+    return d.type === 'libre' && !d.studentId && !d.pictos.length && PARTS.every(function (p) { return !d.fields[p].trim() && !(d.tr && d.tr.fields[p].trim()); });
   }
   function saveEditing(d) {
     var r = T.saveDraft(Object.assign(toMessage(d), { rev: d.rev }));
@@ -95,7 +95,7 @@
   }
   function blank(studentId) {
     return { id: null, rev: null, type: 'libre', studentId: studentId || null, lang: App.lang, ai: false, event: null, absenceDate: null, base: null,
-      fields: { que: '', hacer: '', cuando: '', casa: '' }, known: [], preview: null, tr: null, dirty: false, changed: false, copied: null };
+      fields: { que: '', hacer: '', cuando: '', casa: '' }, known: [], pictos: [], extra: { fecha: '', hora: '' }, preview: null, tr: null, dirty: false, changed: false, copied: null };
   }
   function absenceDay(type, studentId) {
     return studentId && (type === 'falta' || type === 'retraso') ? T.pendingDay(studentId, type) : null;
@@ -115,7 +115,25 @@
     d.known = prepared(d);
     d.fields = Object.assign({}, d.known[0][d.lang]);
     d.ai = true;  // empieza con el ejemplo preparado
+    d.pictos = D.sequence(type);
     return d;
+  }
+  // Las fechas y horas de los dibujos salen de los datos del mensaje. Un mensaje sin plantilla, de lo que añada la tutoría.
+  function drawingDates(d) {
+    if (!D.templates[d.type]) return { fecha: d.extra.fecha, hora: d.extra.hora };
+    var base = d.base || {};
+    return D.pictoDates(d.type, D.context(d.studentId, d.absenceDate || base.date, d.event || base.event));
+  }
+  // ¿Ha cambiado el texto preparado en algo que los dibujos cuentan?
+  function drawingsMayDiffer(d) {
+    if (!D.templates[d.type]) return false;
+    function changed(fields, lang) {
+      return !d.known.some(function (k) {
+        return ['que', 'hacer', 'cuando'].every(function (p) { return (fields[p] || '').trim() === k[lang][p]; });
+      });
+    }
+    // También cuenta una traducción retocada a mano: es el texto que leerá parte de las familias.
+    return changed(d.fields, d.lang) || (translationReady(d) && changed(d.tr.fields, App.other(d.lang)));
   }
   // ¿Se ha cambiado el original después de traducirlo?
   function outdated(d) { return !!d.tr && d.tr.source !== JSON.stringify(trimmed(d.fields)); }
@@ -140,7 +158,8 @@
         : (que.length > 45 ? que.slice(0, 45) + '…' : (que || App.tIn(l, 'ed.nuevo')));
     });
     return { id: d.id, type: d.type, studentId: d.studentId, ai: d.ai, event: d.event, absenceDate: d.absenceDate, base: d.base,
-      title: title, content: content, translation: translation, tr: d.tr };
+      title: title, content: content, translation: translation, tr: d.tr,
+      pictos: d.pictos.map(function (x) { return Object.assign({}, x); }), pictoDates: drawingDates(d) };
   }
   function subject(m) {
     var base = App.local(m.title).text;
@@ -169,6 +188,8 @@
     var day = m.createdAt.slice(0, 10);
     d.base = m.base || { date: m.absenceDate || day, event: m.event || Dates.addSchool(day, 6) };
     d.known = prepared(d);
+    d.pictos = (m.pictos || []).map(function (x) { return Object.assign({}, x); });
+    if (!D.templates[d.type] && m.pictoDates) d.extra = { fecha: m.pictoDates.fecha || '', hora: m.pictoDates.hora || '' };
     return d;
   }
   function editDraft(m) { openEditor(fromMessage(m)); }
@@ -242,7 +263,8 @@
       }))) : null;
     ui.dialog(subject(m), [
       h('p', { class: 'secundario' }, t('para') + ' ' + recipientsText(m.studentId)),
-      App.family.messageCard(m, m.content[App.lang] ? App.lang : m.content.lang, { preview: true }),
+      m.pictos && m.pictos.length >= 3 ? h('p', { class: 'nota' }, t('dib.nota')) : null,
+      App.family.messageCard(m, m.content[App.lang] ? App.lang : m.content.lang, { preview: true, pictos: true }),
       h('h3', {}, t('respuestas')),
       h('ul', { class: 'lista' }, m.familyIds.map(function (fid) {
         var r = rs.filter(function (x) { return x.familyId === fid; })[0] || {};
@@ -591,6 +613,7 @@
     var controls = {}, revertBox, staleBox, reviewedBox;
     var other = App.other(d.lang);
     function previewLangNow() { return d.preview || App.lang; }
+    var drawingsBox = h('div', {}), drawingsWarning, drawingsPreview;
     function paintCopy() {
       copyBox.hidden = !d.copied;
       copyBox.textContent = d.copied ? t(d.copied === 'cambiado' ? 'borr.copiaCambiado' : 'borr.copiaAusente') : '';
@@ -602,6 +625,106 @@
       var shown = Object.assign({}, m, { content: JSON.parse(JSON.stringify(m.content)) });
       PARTS.forEach(function (p) { if (!shown.content[d.lang][p]) shown.content[d.lang][p] = App.tIn(d.lang, 'ed.sinEscribir'); });
       preview.replaceChildren(App.family.messageCard(shown, previewLangNow(), { preview: true }));
+      paintDrawingsPreview();
+    }
+    /* ---------- Dibujos del mensaje ---------- */
+    function paintDrawingsPreview() {
+      if (!drawingsPreview) return;
+      var shown = App.sequence(d.pictos, drawingDates(d), previewLangNow(), 'h4');
+      drawingsPreview.replaceChildren(shown || h('p', { class: 'nota' }, t(d.pictos.length ? 'dib.faltan' : 'dib.ninguno')));
+      drawingsWarning.hidden = !(d.pictos.length && drawingsMayDiffer(d));
+    }
+    function kindOf(item) { return t('nom.' + item.p); }
+    function changeDrawings(focusKey, message) {
+      touch();
+      error.textContent = '';
+      paintDrawings(); paintDrawingsPreview();
+      var el = focusKey && drawingsBox.querySelector('[data-key="' + focusKey + '"]');
+      if (el) el.focus();
+      if (message) ui.announce(message);
+    }
+    function move(i, step) {
+      var j = i + step, x = d.pictos[i];
+      d.pictos[i] = d.pictos[j]; d.pictos[j] = x;
+      // El foco sigue al dibujo; en un extremo pasa al otro botón.
+      var edge = j === 0 || j === d.pictos.length - 1;
+      var dir = step < 0 ? (edge && j === 0 ? 'bajar' : 'subir') : (edge && j > 0 ? 'subir' : 'bajar');
+      changeDrawings('dib-' + dir + '-' + j, t('dib.movido', { nombre: kindOf(x), n: j + 1 }));
+    }
+    // Dibujos que se pueden añadir. Los de día y hora enseñan una fecha concreta del mensaje.
+    function palette() {
+      var templated = !!D.templates[d.type], dates = drawingDates(d);
+      var when = [];
+      if (d.type === 'falta' || d.type === 'retraso') when = [{ p: 'dia', l: 'ese', f: 'dia' }, { p: 'plazo', l: 'antes', f: 'plazo' }];
+      else if (d.type === 'reunion') when = [{ p: 'dia', l: 'dia', f: 'evento' }, { p: 'hora', l: 'hora', f: 'hora' }];
+      else if (d.type === 'tarea') when = [{ p: 'plazo', l: 'entrega', f: 'evento' }];
+      else if (!templated) when = [{ p: 'dia', l: 'dia', f: 'fecha' }, { p: 'plazo', l: 'antes', f: 'fecha' }, { p: 'hora', l: 'hora', f: 'hora' }];
+      var rest = [['alumno', 'hijo'], ['falta', 'noVenido'], ['retraso', 'tarde'], ['reunion', 'reunion'], ['ven', 'ven'], ['tarea', 'tarea'],
+        ['preguntarComo', 'preguntaComo'], ['rato', 'rato'], ['entregar', 'entregar'], ['casa', 'hablarCasa'], ['escribir', 'motivo'],
+        ['escribirSi', 'motivoSi'], ['hablar', 'habla'], ['traer', 'traer'], ['firmar', 'firmar'], ['llamar', 'llamar'], ['salida', 'salida'], ['leer', 'leer']]
+        .map(function (x) { return { p: x[0], l: x[1] }; });
+      return { list: when.concat(rest), dates: dates };
+    }
+    var LABELS = ['hijo', 'noVenido', 'tarde', 'ese', 'dia', 'antes', 'entrega', 'hora', 'motivo', 'motivoSi', 'reunion', 'ven', 'tarea',
+      'preguntaComo', 'rato', 'entregar', 'hablarCasa', 'escribe', 'habla', 'traer', 'firmar', 'llamar', 'salida', 'leer'];
+    function miniature(item, dates) {
+      var value = item.f && dates[item.f];
+      if (item.p === 'hora') return App.clock(value || '12:00');
+      if (item.p === 'dia' || item.p === 'plazo') return value ? App.leaf(value, item.p === 'plazo') : App.picto('cuando');
+      return App.picto(item.p);
+    }
+    function paintDrawings() {
+      var source = palette(), dates = source.dates, full = d.pictos.length >= 5;
+      drawingsWarning = h('p', { class: 'etiqueta-ia', role: 'status' }, t('dib.revisar'));
+      drawingsPreview = h('div', {});
+      var extra = null;
+      if (!D.templates[d.type]) {
+        var date = h('input', { type: 'date', value: d.extra.fecha, 'data-key': 'dib-fecha', onchange: function () { d.extra.fecha = date.value; changeDrawings('dib-fecha'); } });
+        var time = h('input', { type: 'time', value: d.extra.hora, 'data-key': 'dib-hora', onchange: function () { d.extra.hora = time.value; changeDrawings('dib-hora'); } });
+        extra = h('div', { class: 'campos-dos' }, field(t('dib.fecha'), date, 'dib-fecha'), field(t('dib.hora'), time, 'dib-hora'));
+      }
+      var chosen = d.pictos.length ? h('ol', { class: 'elegidos', 'aria-label': t('dib.elegidos') }, d.pictos.map(function (x, i) {
+        var value = x.f && dates[x.f];
+        var name = kindOf(x) + (value ? ' (' + (x.f === 'hora' ? value : Dates.long(value)) + ')' : '');
+        var select = h('select', { 'data-key': 'dib-texto-' + i, onchange: function () { x.l = select.value; changeDrawings('dib-texto-' + i); } },
+          LABELS.map(function (l) { return h('option', { value: l }, t('rot.' + l)); }));
+        select.value = x.l;
+        function act(key, label, disabled, fn) {
+          return h('button', { type: 'button', class: 'boton', disabled: disabled, 'data-key': 'dib-' + key + '-' + i,
+            'aria-label': t('dib.accion', { accion: label, n: i + 1, nombre: kindOf(x) }), onclick: fn }, label);
+        }
+        return h('li', {}, h('span', { class: 'paso-num', 'aria-hidden': 'true' }, i + 1), miniature(x, dates),
+          h('span', { class: 'destacado' }, name),
+          field(t('dib.texto', { n: i + 1 }), select, 'dib-texto-' + i),
+          h('span', { class: 'acciones' },
+            act('subir', t('dib.subir'), i === 0, function () { move(i, -1); }),
+            act('bajar', t('dib.bajar'), i === d.pictos.length - 1, function () { move(i, 1); }),
+            act('quitar', t('dib.quitar'), false, function () {
+              d.pictos.splice(i, 1);
+              changeDrawings(d.pictos.length ? 'dib-quitar-' + Math.min(i, d.pictos.length - 1) : 'dib-anadir-0', t('dib.quitado', { nombre: kindOf(x) }));
+            })));
+      })) : null;
+      var add = h('div', { class: 'paleta', role: 'group', 'aria-label': t('dib.anadir') }, source.list.map(function (x, i) {
+        var missing = !!x.f && !dates[x.f];
+        var value = x.f && dates[x.f];
+        return h('button', { type: 'button', class: 'boton', disabled: full || missing, 'data-key': 'dib-anadir-' + i, onclick: function () {
+          d.pictos.push(Object.assign({}, x));
+          changeDrawings(d.pictos.length >= 5 ? 'dib-quitar-4' : 'dib-anadir-' + i, t('dib.anadido', { nombre: kindOf(x) }));
+        } }, miniature(x, dates), h('span', {}, kindOf(x) + (value ? ': ' + (x.f === 'hora' ? value : Dates.short(value)) : '')));
+      }));
+      drawingsBox.replaceChildren(h('section', { class: 'dibujos-editor', 'aria-labelledby': 'dib-titulo' },
+        h('h3', { id: 'dib-titulo' }, t('dib.editor')),
+        h('p', { class: 'secundario' }, t('dib.ayuda')),
+        drawingsWarning,
+        D.templates[d.type] ? null : h('p', { class: 'nota' }, t('dib.revisarLibre')),
+        extra, chosen,
+        h('details', { open: !!d.paletteOpen, ontoggle: function (e) { d.paletteOpen = e.target.open; } },
+          h('summary', { 'data-key': 'dib-abrir' }, t('dib.anadir')),
+          full ? h('p', { class: 'nota' }, t('dib.lleno')) : null, add),
+        h('div', { class: 'acciones' },
+          D.templates[d.type] ? ui.button(t('dib.plantilla'), { 'data-key': 'dib-plantilla', onclick: function () { d.pictos = D.sequence(d.type); changeDrawings('dib-plantilla'); } }) : null,
+          d.pictos.length ? ui.button(t('dib.todos'), { class: 'boton texto', 'data-key': 'dib-todos', onclick: function () { d.pictos = []; changeDrawings('dib-abrir'); } }) : null),
+        h('h4', {}, t('dib.previa')), drawingsPreview));
     }
     // Avisa si el original ha cambiado después de traducirlo: hay que volver a marcarlo.
     function checkOutdated() {
@@ -702,6 +825,15 @@
         gaps.forEach(function (p) { document.getElementById('tr-' + p).setAttribute('aria-invalid', 'true'); });
         if (gaps.length) { error.textContent = t('tr.incompleta'); document.getElementById('tr-' + gaps[0]).focus(); return false; }
       }
+      // Los dibujos son opcionales, pero a medias no se envían.
+      var dates = drawingDates(d);
+      var noData = d.pictos.some(function (x) { return x.f && !dates[x.f]; });
+      if (noData || (d.pictos.length && d.pictos.length < 3)) {
+        error.textContent = t(noData ? 'dib.sinFecha' : 'dib.faltan');
+        drawingsBox.querySelector('h3').setAttribute('tabindex', '-1');
+        drawingsBox.querySelector('h3').focus();
+        return false;
+      }
       return true;
     }
 
@@ -719,7 +851,8 @@
       // Solo se pregunta si se perdería algo escrito a mano; un ejemplo sin tocar se puede volver a pedir.
       var match = matching(d);
       var translated = d.tr && PARTS.some(function (p) { return d.tr.fields[p].trim(); }) && !(match && sameText(d.tr.fields, match[other]));
-      if (written || translated) {
+      var chosen = d.pictos.length && JSON.stringify(d.pictos) !== JSON.stringify(D.sequence(d.type));
+      if (written || translated || chosen) {
         typeSelect.value = d.type;
         ui.confirm(t('ed.cambiarTitulo'), t('ed.cambiarTexto'), t('ed.cambiar'), apply);
       } else apply();
@@ -761,7 +894,9 @@
         state === 'ok' ? null : h('p', { class: 'etiqueta-ia' }, t(state === 'cambiado' ? 'borr.avisoCambiado' : 'borr.avisoAusente')),
         h('p', {}, h('strong', {}, t('para') + ' '), recipientsText(d.studentId)),
         h('p', { class: 'secundario' }, m.translation ? t('ed.dosLenguas') : t('ed.unaLengua', { lengua: t('lengua.' + d.lang) })),
-        App.family.messageCard(m, previewLangNow(), { preview: true }),
+        m.pictos.length ? h('p', { class: 'nota' }, t('dib.nota')) : h('p', { class: 'nota' }, t('dib.ninguno')),
+        m.pictos.length && drawingsMayDiffer(d) ? h('p', { class: 'etiqueta-ia' }, t('dib.revisar')) : null,
+        App.family.messageCard(m, previewLangNow(), { preview: true, pictos: true }),
         h('p', { class: 'nota' }, t('ed.simulado')),
         d.tr && !m.translation ? h('p', { class: 'etiqueta-ia' }, t('ed.trFuera')) : null,
         // Junto a los botones: es lo que está a la vista al abrirse el diálogo, también en el móvil.
@@ -791,6 +926,7 @@
       PARTS.map(area),
       revertBox = D.templates[d.type] ? h('div', {}, ui.button(t('ed.volverFacil'), { 'data-key': 'e-volver', onclick: revert })) : null,
       translationBox,
+      drawingsBox,
       error,
       h('div', { class: 'acciones' },
         h('button', { type: 'submit', class: 'boton principal', 'data-key': 'e-revisar' }, t('ed.revisar')),
@@ -802,7 +938,7 @@
           ui.announce(t(r.copied ? (r.copied === 'cambiado' ? 'borr.copiaCambiado' : 'borr.copiaAusente') : 'ed.guardado'));
         } }),
         h('a', { class: 'boton texto', href: '#/tutor/mensajes' }, t('borr.salir'))));
-    paintTranslation(); paintPreview(); paintCopy(); checkChanged();
+    paintDrawings(); paintTranslation(); paintPreview(); paintCopy(); checkChanged();
     return h('div', { class: 'editor' }, form,
       h('section', { class: 'vista-previa', 'aria-labelledby': 'vp-titulo' },
         h('h2', { id: 'vp-titulo' }, t('ed.asiLoVera')), previewLang, preview));

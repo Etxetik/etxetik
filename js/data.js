@@ -150,6 +150,40 @@
     }
   };
 
+  /* ---------- Dibujos de cada plantilla ----------
+     p: dibujo (pictos.js) · l: rótulo (i18n.js, «rot.») · f: fecha u hora del mensaje que enseña.
+     Solo dicen lo que dice el texto preparado. */
+  var SEQUENCES = {
+    falta: [{ p: 'alumno', l: 'hijo' }, { p: 'falta', l: 'noVenido' }, { p: 'dia', l: 'ese', f: 'dia' }, { p: 'escribir', l: 'motivo' }, { p: 'plazo', l: 'antes', f: 'plazo' }],
+    retraso: [{ p: 'retraso', l: 'tarde' }, { p: 'dia', l: 'ese', f: 'dia' }, { p: 'casa', l: 'hablarCasa' }, { p: 'escribirSi', l: 'motivoSi' }, { p: 'plazo', l: 'antes', f: 'plazo' }],
+    reunion: [{ p: 'reunion', l: 'reunion' }, { p: 'dia', l: 'dia', f: 'evento' }, { p: 'hora', l: 'hora', f: 'hora' }, { p: 'ven', l: 'ven' }],
+    tarea: [{ p: 'tarea', l: 'tarea' }, { p: 'preguntarComo', l: 'preguntaComo' }, { p: 'rato', l: 'rato' }, { p: 'plazo', l: 'entrega', f: 'evento' }, { p: 'entregar', l: 'entregar' }]
+  };
+  var MEETING_TIME = '17:00';  // la hora que dice el texto preparado de la reunión
+  function sequence(type) { return JSON.parse(JSON.stringify(SEQUENCES[type] || [])); }
+  // Fechas y hora que enseñan los dibujos de una plantilla.
+  function pictoDates(type, ctx) {
+    return { dia: ctx.date, plazo: ctx.limit, evento: ctx.event, hora: type === 'reunion' ? MEETING_TIME : '' };
+  }
+  // Para datos guardados sin dibujos: solo se ponen si el texto es exactamente el preparado,
+  // y las fechas se sacan de comparar con ese texto. Si no coincide, no se inventa nada.
+  function recognise(m) {
+    var tpl = TEMPLATES[m.type], lang = m.content && m.content.lang, fields = lang && m.content[lang];
+    if (!tpl || !fields) return null;
+    var start = String(m.sentAt || m.createdAt || '').slice(0, 10);
+    if (!start) return null;
+    var absence = m.type === 'falta' || m.type === 'retraso';
+    for (var i = -40; i <= 120; i++) {
+      var day = Dates.addDays(start, i);
+      var ctx = absence ? context(m.studentId, m.absenceDate || day) : context(m.studentId, start, day);
+      var made = tpl.facil(ctx)[lang];
+      if (['que', 'hacer', 'cuando'].every(function (p) { return (fields[p] || '').trim() === made[p]; })) {
+        return { pictos: sequence(m.type), pictoDates: pictoDates(m.type, ctx) };
+      }
+    }
+    return null;
+  }
+
   // Valores que rellenan una plantilla.
   function context(studentId, date, event) {
     var s = students.filter(function (x) { return x.id === studentId; })[0];
@@ -178,6 +212,7 @@
         title: t.title, content: { lang: 'es', es: c.es, eu: c.eu },
         translation: { from: 'es', to: 'eu', assisted: true, reviewed: false },
         absenceDate: type === 'falta' || type === 'retraso' ? ctx.date : null,
+        pictos: sequence(type), pictoDates: pictoDates(type, ctx),
         createdAt: at(sentDay, '09:00'), sentAt: at(sentDay, '09:05')
       };
     }
@@ -249,7 +284,7 @@
     ];
 
     return {
-      version: 5, seededOn: today, touched: false,
+      version: 6, seededOn: today, touched: false,
       messages: messages, responses: responses, inquiries: inquiries,
       attendance: attendance, dates: dates, done: {}, hidden: {},
       // Logros personales compartidos con el acuerdo del alumno o la alumna. La familia 12 no tiene ninguno.
@@ -267,12 +302,13 @@
   }
 
   function empty() {
-    return { version: 5, seededOn: Dates.today(), touched: true, messages: [], responses: [], inquiries: [], attendance: {}, dates: [], done: {}, hidden: {}, achievements: [], achievement: { es: '', eu: '' } };
+    return { version: 6, seededOn: Dates.today(), touched: true, messages: [], responses: [], inquiries: [], attendance: {}, dates: [], done: {}, hidden: {}, achievements: [], achievement: { es: '', eu: '' } };
   }
 
   App.data = {
     students: students, families: families, templates: TEMPLATES, context: context,
     sampleFamilies: ['03', '12', '07A', '07B'],
+    sequence: sequence, pictoDates: pictoDates, recognise: recognise,
     seed: seed, empty: empty
   };
   App.dates = Dates;
