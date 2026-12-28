@@ -258,26 +258,32 @@
     ];
 
     var responses = [];
+    // «Entendido» no lleva pregunta de claridad: no puede haber respuestas que se contradigan.
     function answer(mid, fid, value, clear, day, attended) {
       var when = at(day, '18:00');
+      if (value === 'entendido') clear = null;
       responses.push({ messageId: mid, familyId: fid, value: value, at: when, firstAt: when,
-        clear: clear, clearAt: clear ? when : null, attended: false, clearAttended: !!attended });
+        clear: clear, clearAt: clear ? when : null, attended: !!attended });
     }
     var m1Day = Dates.addSchool(oldDay, 1), m2Day = Dates.addSchool(ago(3), 1);
-    group.forEach(function (fid, i) {
+    group.forEach(function (fid) {
       if (['09', '21'].indexOf(fid) < 0) {
-        answer('m1', fid, fid === '15' ? 'hablar' : 'entendido',
-          ['04', '18'].indexOf(fid) >= 0 ? 'no' : i % 8 === 6 ? null : 'si', m1Day, true);
-      }
-      if (['03', '07B', '09', '12', '16', '21', '24'].indexOf(fid) < 0 && i % 9 !== 4) {
-        // El "No" de la familia 11 sobre la tarea está sin atender.
-        answer('m2', fid, fid === '18' || fid === '07A' ? 'duda' : 'entendido',
-          ['02', '11', '18'].indexOf(fid) >= 0 ? 'no' : i % 7 === 5 ? null : 'si', m2Day, fid !== '11');
+        // 04 y 18 pidieron explicación (ya atendida); 15 quiere hablar y sigue pendiente.
+        if (fid === '15') answer('m1', fid, 'hablar', 'si', m1Day, false);
+        else if (['04', '18'].indexOf(fid) >= 0) answer('m1', fid, 'duda', 'no', m1Day, true);
+        else answer('m1', fid, 'entendido', null, m1Day, true);
       }
     });
-    answer('m3', '07A', 'entendido', 'si', ago(2), false);
+    group.forEach(function (fid, i) {
+      if (['03', '07B', '09', '12', '16', '21', '24'].indexOf(fid) < 0 && i % 9 !== 4) {
+        // Las dudas de las familias 11 y 18 sobre la tarea están sin atender.
+        if (fid === '07A') answer('m2', fid, 'duda', 'si', m2Day, true);
+        else if (['02', '11', '18'].indexOf(fid) >= 0) answer('m2', fid, 'duda', 'no', m2Day, fid === '02');
+        else answer('m2', fid, 'entendido', null, m2Day, true);
+      }
+    });
+    answer('m3', '07A', 'entendido', null, ago(2), true);
     // La duda de 07A ya está contestada; la familia 12 ha contado un motivo que aún no tiene respuesta.
-    responses.filter(function (r) { return r.messageId === 'm2' && r.familyId === '07A'; })[0].attended = true;
     answer('m4', '12', 'motivo', null, ago(1), false);
 
     var inquiries = [
@@ -307,7 +313,7 @@
     ];
 
     return {
-      version: 3, seededOn: today, touched: false,
+      version: 4, seededOn: today, touched: false,
       messages: messages, responses: responses, inquiries: inquiries,
       attendance: attendance, dates: dates, done: {}, hidden: {},
       achievement: {
@@ -318,7 +324,7 @@
   }
 
   function empty() {
-    return { version: 3, seededOn: Dates.today(), touched: true, messages: [], responses: [], inquiries: [], attendance: {}, dates: [], done: {}, hidden: {}, achievement: { es: '', eu: '' } };
+    return { version: 4, seededOn: Dates.today(), touched: true, messages: [], responses: [], inquiries: [], attendance: {}, dates: [], done: {}, hidden: {}, achievement: { es: '', eu: '' } };
   }
 
   App.data = {

@@ -5,11 +5,19 @@
   var T = store.tutor;
 
   var SECTIONS = ['hoy', 'calendario', 'faltas', 'mensajes', 'familias', 'datos'];
-  var LEVEL = { entendido: 'correcto', duda: 'pendiente', hablar: 'urgente', noclaro: 'pendiente', motivo: 'info' };
+  var LEVEL = { entendido: 'correcto', duda: 'pendiente', hablar: 'urgente', motivo: 'info' };
   var PARTS = ['que', 'hacer', 'cuando', 'casa'];
   var STATUS = ['presente', 'retraso', 'falta', 'justificada'];
-  function valueTag(value) { return ui.tag(t(value === 'noclaro' ? 'valor.noclaro' : 'answer.' + value), LEVEL[value]); }
-  function clearTag(clear) { return ui.tag(t('claro.' + clear), clear === 'si' ? 'correcto' : 'pendiente'); }
+  function valueTag(value) { return ui.tag(t('answer.' + value), LEVEL[value]); }
+  // ¿Lo ha entendido? Con «Entendido», sí; si no, depende de su contestación.
+  function clearTag(r) {
+    if (r.value === 'entendido') return ui.tag(t('si'), 'correcto');
+    return r.clear ? ui.tag(t('estadoc.' + r.clear), r.clear === 'no' ? 'pendiente' : 'info') : ui.tag(t('estadoc.sin'), 'info');
+  }
+  function itemTags(x, noReason) {
+    return App.itemTags(x).filter(function (tag) { return !noReason || tag.key !== 'tipoc.motivo'; })
+      .map(function (tag) { return ui.tag(t(tag.key), tag.level); });
+  }
 
   /* ---------- Editor de mensajes (borrador en memoria) ---------- */
   var draft = null;
@@ -112,10 +120,11 @@
     return h('p', { class: 'texto-libre ' + (cls || ''), lang: x.lang }, x.text);
   }
   // Una consulta con su respuesta o el formulario para contestar. "after" repinta la pantalla.
-  function inquiryBlock(c, message, prefix, after) {
+  function inquiryBlock(c, prefix, after) {
     var head = [
-      c.messageId ? h('p', { class: 'etiquetas' }, ui.tag(t('tipoc.' + c.kind), c.kind === 'motivo' ? 'info' : 'pendiente'),
-        message ? h('span', { class: 'secundario' }, t('tipoc.sobre', { asunto: subject(message) })) : null) : null,
+      c.kind === 'motivo' || c.edited ? h('p', { class: 'etiquetas' },
+        c.kind === 'motivo' ? ui.tag(t('tipoc.motivo'), 'info') : null,
+        c.edited ? ui.tag(t('editar.corregido'), 'info corregido') : null) : null,
       h('p', { class: 'secundario' }, t('fam.recibida', { fecha: Dates.long(c.at.slice(0, 10)) })),
       written(c.text, 'destacado'),
       c.kind === 'motivo' ? h('p', { class: 'nota' }, t('fam.motivoNota')) : null];
@@ -145,12 +154,19 @@
   function showMessage(m, focusKey) {
     var rs = T.responses().filter(function (r) { return r.messageId === m.id; });
     var linked = T.inquiries().filter(function (c) { return c.messageId === m.id; }).reverse();
+    // Una entrada por familia, con todo lo que ha escrito sobre este mensaje.
+    var open = T.pending().filter(function (x) { return x.messageId === m.id; });
+    var writers = linked.map(function (c) { return c.familyId; }).filter(function (id, i, all) { return all.indexOf(id) === i; });
     var talks = linked.length ? h('section', {}, h('h3', { tabindex: '-1', 'data-conversaciones': true }, t('fam.conversaciones')),
-      h('ul', { class: 'lista conversaciones' }, linked.map(function (c) {
-        return h('li', {}, h('p', { class: 'destacado' }, App.familyCode(c.familyId)), inquiryBlock(c, null, 'd-', function () {
-          showMessage(m, focusKey);
-          document.querySelector('[data-conversaciones]').focus();
-        }));
+      h('ul', { class: 'lista conversaciones' }, writers.map(function (fid) {
+        var item = open.filter(function (x) { return x.familyId === fid; })[0];
+        return h('li', {}, h('p', { class: 'etiquetas' }, h('strong', {}, App.familyCode(fid)), item ? itemTags(item, true) : null),
+          linked.filter(function (c) { return c.familyId === fid; }).map(function (c) {
+            return inquiryBlock(c, 'd-', function () {
+              showMessage(m, focusKey);
+              document.querySelector('[data-conversaciones]').focus();
+            });
+          }));
       }))) : null;
     ui.dialog(subject(m), [
       h('p', { class: 'secundario' }, t('para') + ' ' + recipientsText(m.studentId)),
@@ -159,7 +175,7 @@
       h('ul', { class: 'lista' }, m.familyIds.map(function (fid) {
         var r = rs.filter(function (x) { return x.familyId === fid; })[0] || {};
         return h('li', {}, h('span', {}, App.familyCode(fid)),
-          h('span', { class: 'etiquetas' }, r.value ? valueTag(r.value) : ui.tag(t('msg.sinResponder'), 'info'), r.clear ? clearTag(r.clear) : null));
+          h('span', { class: 'etiquetas' }, r.value ? valueTag(r.value) : ui.tag(t('msg.sinResponder'), 'info'), r.value && r.value !== 'entendido' ? clearTag(r) : null));
       })),
       talks
     ], { focusKey: focusKey });
@@ -180,8 +196,11 @@
     return table(['asunto', 'respuestas', 'fecha', 'estado', 'detalle'].map(function (k) { return t('tabla.' + k); }), sent.map(function (m) {
       var s = T.summary(m);
       return [subject(m), responsesCell(s), Dates.short(m.sentAt.slice(0, 10)),
-        s.pending ? ui.tag(t('tabla.faltan', { n: s.pending }), 'pendiente')
-          : s.incomplete ? ui.tag(t('tabla.sinCompletar', { n: s.incomplete }), 'pendiente') : ui.tag(t('tabla.completo'), 'correcto'),
+        h('span', { class: 'etiquetas' },
+          s.pending ? ui.tag(t('tabla.faltan', { n: s.pending }), 'pendiente')
+            : s.incomplete ? ui.tag(t('tabla.sinCompletar', { n: s.incomplete }), 'pendiente') : ui.tag(t('tabla.completo'), 'correcto'),
+          s.clearSi ? ui.tag(t('tabla.pregunta', { n: s.clearSi }), 'info') : null,
+          s.clearNo ? ui.tag(t('tabla.explicacion', { n: s.clearNo }), 'pendiente') : null),
         ui.button(t('ver'), { 'data-key': 'ver-' + m.id, 'aria-label': t('ver.asunto', { asunto: subject(m) }), onclick: function () { showMessage(m, 'ver-' + m.id); } })];
     }), t('tabla.enviados'));
   }
@@ -210,11 +229,12 @@
   function todos() {
     var list = [];
     T.inquiries().forEach(function (c) {
-      if (!c.reply) list.push({ key: 'c-' + c.id, text: t(c.kind === 'duda' ? 'todo.duda' : c.kind === 'motivo' ? 'todo.motivo' : 'todo.consulta', { familia: App.familyCode(c.familyId) }), due: Dates.addSchool(c.at.slice(0, 10), 2), href: '#/tutor/familias/' + c.familyId });
+      if (!c.reply && !c.messageId) list.push({ key: 'c-' + c.id, text: t('todo.consulta', { familia: App.familyCode(c.familyId) }), due: Dates.addSchool(c.at.slice(0, 10), 2), href: '#/tutor/familias/' + c.familyId });
     });
-    T.openRequests().forEach(function (r) {
-      var kind = r.kind === 'hablar' ? 'cita' : r.kind;
-      list.push({ key: 'r-' + r.messageId + '-' + r.familyId + '-' + r.kind + '-' + r.at, text: t('todo.' + kind, { familia: App.familyCode(r.familyId) }), due: Dates.addSchool(r.at.slice(0, 10), 2), href: '#/tutor/familias/' + r.familyId });
+    T.pending().forEach(function (x) {
+      var onlyReason = !x.clear && x.value !== 'duda' && x.value !== 'hablar' && x.texts.every(function (c) { return c.kind === 'motivo'; });
+      var kind = x.value === 'hablar' ? 'cita' : x.clear === 'no' && x.value !== 'entendido' ? 'noclaro' : onlyReason ? 'motivo' : 'duda';
+      list.push({ key: 'r-' + x.messageId + '-' + x.familyId + '-' + x.at, text: t('todo.' + kind, { familia: App.familyCode(x.familyId) }), item: x, due: Dates.addSchool(x.at.slice(0, 10), 2), href: '#/tutor/familias/' + x.familyId });
     });
     T.drafts().forEach(function (m) {
       list.push({ key: 'b-' + m.id, text: t('todo.borrador', { asunto: subject(m) }), due: Dates.addSchool(m.createdAt.slice(0, 10), 1), href: '#/tutor/mensajes' });
@@ -238,6 +258,7 @@
           ui.announce(t(value ? 'todo.marcada' : 'todo.desmarcada'));
         } }),
         h('div', {}, h('label', { for: id }, x.text),
+          x.item ? h('p', { class: 'etiquetas asunto' }, itemTags(x.item)) : null,
           h('p', { class: 'secundario' }, due),
           h('a', { href: x.href, 'aria-label': t('ir.a', { texto: x.text }) }, t('ir'))));
     }));
@@ -297,7 +318,7 @@
           ] : [h('p', { class: 'vacio' }, t('hoy.sinReunion')),
             h('a', { class: 'boton', href: '#/tutor/calendario' }, t('hoy.abrirCalendario'))], { class: 'reunion' }),
           card('participacion', t('hoy.participacion'), 'datos', [h('div', { class: 'participacion' }, donut(totals.percent),
-            h('dl', {}, [['hoy.entendido', totals.entendido], ['hoy.dudas', totals.duda], ['hoy.hablar', totals.hablar], ['hoy.noclaro', totals.clearNo]]
+            h('dl', {}, [['hoy.entendido', totals.entendido], ['hoy.dudas', totals.duda], ['hoy.hablar', totals.hablar], ['estadoc.si', totals.clearSi], ['estadoc.no', totals.clearNo]]
               .concat(totals.motivo ? [['answer.motivo', totals.motivo]] : []).map(function (x) {
               return h('div', {}, h('dt', {}, t(x[0])), h('dd', {}, x[1]));
             }))), h('p', { class: 'secundario' }, t('hoy.esperadas', { a: totals.answered, t: totals.total }))],
@@ -708,8 +729,8 @@
   /* ---------- FAMILIAS ---------- */
   var meetingForm = {};
   function pendingOf(fid) {
-    return T.inquiries().filter(function (c) { return c.familyId === fid && !c.reply; }).length +
-      T.openRequests().filter(function (r) { return r.familyId === fid; }).length;
+    return T.inquiries().filter(function (c) { return c.familyId === fid && !c.reply && !c.messageId; }).length +
+      T.pending().filter(function (x) { return x.familyId === fid; }).length;
   }
   function familias(fid) {
     var chosen = fid && store.familyInfo(fid);
@@ -728,23 +749,38 @@
     }
 
     var api = store.family(fid), student = store.studentInfo(chosen.studentId), code = App.familyCode(fid);
-    var requests = T.openRequests().filter(function (r) { return r.familyId === fid; });
+    var open = T.pending().filter(function (x) { return x.familyId === fid; });
+    // Lo que tiene textos sin contestar se atiende en «Consultas»; aquí, el resto. Sin repetir.
+    var requests = open.filter(function (x) { return !x.texts.length; });
     var inquiries = T.inquiries().filter(function (c) { return c.familyId === fid; });
     var appointments = T.dates().filter(function (d) { return d.familyId === fid; });
     var messages = api.messages();
     function focusMain() { document.getElementById('contenido').focus({ preventScroll: true }); }
 
     var requestCard = requests.length ? card('atender', t('fam.atender'), 'hablar', h('ul', { class: 'lista' }, requests.map(function (r) {
-      return h('li', {}, h('div', {}, valueTag(r.kind), h('p', {}, subject(r.message))),
+      return h('li', {}, h('div', {}, h('p', { class: 'etiquetas' }, itemTags(r)), h('p', {}, subject(r.message))),
         ui.button(t('fam.atendida'), { 'aria-label': t('fam.atendidaAsunto', { asunto: subject(r.message) }), onclick: function () {
-          T.attend(r.messageId, fid, r.kind); App.render(); ui.announce(t('fam.marcada')); focusMain();
+          T.attend(r.messageId, fid); App.render(); ui.announce(t('fam.marcada')); focusMain();
         } }));
     }))) : null;
 
     var all = T.messages();
-    var inquiryCard = card('consultas', t('fam.consultas'), 'preguntar', inquiries.length ? inquiries.map(function (c) {
-      var message = all.filter(function (m) { return m.id === c.messageId; })[0];
-      return inquiryBlock(c, message, 'resp-', focusMain);
+    // Las consultas sobre un mismo mensaje van juntas, bajo una sola cabecera.
+    var groups = [], byMessage = {};
+    inquiries.forEach(function (c) {
+      var group = c.messageId && byMessage[c.messageId];
+      if (!group) {
+        groups.push(group = { messageId: c.messageId, list: [] });
+        if (c.messageId) byMessage[c.messageId] = group;
+      }
+      group.list.unshift(c);
+    });
+    var inquiryCard = card('consultas', t('fam.consultas'), 'preguntar', groups.length ? groups.map(function (g) {
+      var message = all.filter(function (m) { return m.id === g.messageId; })[0];
+      var item = open.filter(function (x) { return x.messageId === g.messageId && x.texts.length; })[0];
+      return h('div', { class: 'grupo-consulta' },
+        message ? h('p', { class: 'etiquetas' }, item ? itemTags(item, true) : null, h('span', { class: 'secundario' }, t('tipoc.sobre', { asunto: subject(message) }))) : null,
+        g.list.map(function (c) { return inquiryBlock(c, 'resp-', focusMain); }));
     }) : h('p', { class: 'vacio' }, t('fam.sinConsultas')));
 
     var mf = meetingForm[fid] || (meetingForm[fid] = { date: '', time: '' });
@@ -768,7 +804,7 @@
     var history = card('historial', t('fam.historial'), 'mensajes', messages.length ? table([t('fam.mensaje'), t('tabla.fecha'), t('fam.respuesta'), t('fam.claro')], messages.map(function (m) {
       var r = api.response(m.id) || {};
       return [App.local(m.title).text, Dates.short(m.sentAt.slice(0, 10)), r.value ? valueTag(r.value) : ui.tag(t('msg.sinResponder'), 'info'),
-        r.clear ? ui.tag(t(r.clear), r.clear === 'si' ? 'correcto' : 'pendiente') : ui.tag(t('msg.sinResponder'), 'info')];
+        r.value ? clearTag(r) : ui.tag(t('msg.sinResponder'), 'info')];
     }), t('fam.historialDe', { familia: code })) : h('p', { class: 'vacio' }, t('fam.sinMensajes')));
 
     return h('div', { class: 'familias con-eleccion' }, list, h('div', { class: 'pila' },
@@ -791,8 +827,8 @@
     var doubts = card('dudas', t('dat.dudas'), 'preguntar', [
       m.doubts.length ? h('ol', { class: 'lista dudas' }, m.doubts.map(function (x) {
         var name = x.group ? t('dat.grupo.' + x.group) : App.local(x.message.title).text + ' (' + Dates.short(x.message.sentAt.slice(0, 10)) + ')';
-        return h('li', {}, h('div', {}, h('p', { class: 'destacado' }, name), h('p', { class: 'secundario' }, t('dat.dudasCifras', { d: x.duda, n: x.no }))),
-          ui.tag(t('dat.dudasTotal', { n: x.duda + x.no }), 'pendiente'));
+        return h('li', {}, h('div', {}, h('p', { class: 'destacado' }, name), h('p', { class: 'secundario' }, t('dat.dudasCifras', { n: x.no }))),
+          ui.tag(t('dat.dudasTotal', { n: x.total }), 'pendiente'));
       })) : h('p', { class: 'vacio' }, t('dat.dudasVacio')),
       h('p', { class: 'secundario' }, t('dat.dudasComo'))
     ]);
@@ -876,7 +912,8 @@
     return h('button', { type: 'button', class: 'boton redondo campana', 'data-key': 'campana', 'aria-label': t('avisos.boton', { n: items.length }), 'aria-haspopup': 'dialog',
       onclick: function () {
         ui.dialog(t('avisos.titulo'), items.length ? h('ul', { class: 'lista' }, items.map(function (x) {
-          return h('li', {}, h('a', { href: x.href, onclick: function () { ui.closeDialog(true); } }, x.text));
+          return h('li', {}, h('a', { href: x.href, onclick: function () { ui.closeDialog(true); } }, x.text),
+            x.item ? h('span', { class: 'etiquetas' }, itemTags(x.item)) : null);
         })) : h('p', {}, t('avisos.vacio')), { focusKey: 'campana' });
       } }, ui.icon('campana'), items.length ? h('span', { class: 'globo', 'aria-hidden': 'true' }, items.length) : null);
   }

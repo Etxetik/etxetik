@@ -132,16 +132,19 @@ form > * + * { margin-top: 12px; }
 .contestar { display: flex; flex-direction: column; gap: 14px; }
 .claridad { border: 2px solid var(--borde-campo); border-radius: 12px; padding: 12px; }
 .pregunta-claridad { font-weight: 700; margin-bottom: 8px; }
-.si-no { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: 10px; }
-.no-claro > * + * { margin-top: 8px; }
+.si-no { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.claridad, .contestar > .boton { scroll-margin: 12px 0 96px; }
+.familia .cambiar { min-height: 48px; }
 .falta-completar { background: var(--pen-f); color: var(--pen-t); border: 1px solid var(--pen-t); border-radius: 12px; padding: 10px 12px; font-weight: 600; font-size: .95em; }
 .falta-completar.hecho { background: var(--ok-f); color: var(--ok-t); border-color: var(--ok-t); }
+.confirmacion > div { min-width: 0; }
 .confirmacion { display: flex; gap: 10px; background: var(--ok-f); color: var(--ok-t); border: 1px solid var(--ok-t); border-radius: 12px; padding: 12px; }
 
 /* Cuadro de texto y conversación dentro de la tarjeta */
 .caja { border: 2px solid var(--principal); border-radius: 12px; padding: 12px; scroll-margin: 12px 0 96px; }
 .caja label { display: block; }
-.caja .nota > * + *, .no-imprimir > .caja, .no-claro + .caja { margin-top: 8px; }
+.caja .nota > * + *, .no-imprimir > .caja { margin-top: 8px; }
+.aviso-tarde { background: var(--pen-f); color: var(--pen-t); border: 1px solid var(--pen-t); border-radius: 10px; padding: 8px 12px; font-weight: 600; }
 .caja textarea { scroll-margin-bottom: 96px; }
 .motivo > * + * { margin-top: 10px; }
 .hilo ul > li { border-top: 1px solid var(--borde); padding: 10px 0; }
@@ -150,6 +153,9 @@ form > * + * { margin-top: 12px; }
 .etiqueta.nueva { border-color: currentColor; font-weight: 700; }
 .lista.conversaciones > li { display: block; }
 .lista.conversaciones > li > * + * { margin-top: 8px; }
+.etiquetas.asunto { display: flex; margin: 2px 0; }
+.grupo-consulta > * + * { margin-top: 8px; }
+.grupo-consulta + .grupo-consulta { border-top: 1px solid var(--borde); padding-top: 12px; }
 
 /* Pictogramas */
 .picto { width: 56px; height: 56px; flex: none; }
@@ -393,7 +399,7 @@ div.consulta > * + * { margin-top: 8px; }
   html[data-letra="2"] .fila-dos, html[data-letra="2"] .dos-columnas, html[data-letra="2"] .editor,
   html[data-letra="2"] .familias { grid-template-columns: minmax(0, 1fr); }
 }
-html[data-letra="2"] .tabla th, html[data-letra="2"] .tabla td { padding-left: 4px; padding-right: 4px; }
+html[data-letra="1"] .tabla th, html[data-letra="1"] .tabla td, html[data-letra="2"] .tabla th, html[data-letra="2"] .tabla td { padding-left: 4px; padding-right: 4px; }
 html[data-letra="2"] .tarjeta-titulo h2 { overflow-wrap: anywhere; }
 @media (max-width: 420px) {
   html[data-letra="1"] .tarjeta, html[data-letra="2"] .tarjeta { padding: 12px; }

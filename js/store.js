@@ -3,8 +3,9 @@
 (function () {
   'use strict';
   var App = window.App, D = App.data, Dates = App.dates;
-  var KEY = 'puente.datos.v3';          // datos de la app
-  var V2_KEY = 'puente.datos.v2';       // datos de versiones anteriores
+  var KEY = 'puente.datos.v4';          // datos de la app
+  var V3_KEY = 'puente.datos.v3';       // datos de versiones anteriores
+  var V2_KEY = 'puente.datos.v2';
   var V1_KEY = 'puente.datos.v1';
   var PREFS_KEY = 'puente.pantalla.v1'; // preferencias de pantalla, aparte y sin registro de uso
 
@@ -33,7 +34,7 @@
     return !!s && s.version === version && ['messages', 'responses', 'inquiries', 'dates'].every(function (k) { return Array.isArray(s[k]); }) &&
       !!s.attendance && !!s.done && !!s.hidden && !!s.achievement;
   }
-  function valid(s) { return complete(s, 3); }
+  function valid(s) { return complete(s, 4); }
   // Convierte los datos de la versión 1 que alguien haya modificado, sin perder nada.
   function migrateV1(old) {
     if (!old || old.version !== 1 || !old.touched) return null;
@@ -87,7 +88,22 @@
       if (m.tr) renewPhrases(m.tr.fields);
       if (upToDate) m.tr.source = JSON.stringify(source);
     });
-    return valid(old) ? old : null;
+    return complete(old, 3) ? old : null;
+  }
+  // De la versión 3 a la 4: ya no puede haber respuestas que se contradigan.
+  function migrateV3(old) {
+    if (!complete(old, 3) || !old.touched) return null;
+    old.version = 4;
+    old.responses.forEach(function (r) {
+      // Quien marcó «No» sin elegir respuesta sigue pidiendo una explicación: cuenta como duda.
+      if (!r.value && r.clear === 'no') { r.value = 'duda'; r.at = r.clearAt; r.attended = !!r.clearAttended; }
+      var open = ((r.value === 'duda' || r.value === 'hablar') && !r.attended) || (r.clear === 'no' && !r.clearAttended);
+      // «Entendido» gana: el «No» antiguo se descarta. Un «Sí» sin respuesta elegida tampoco se conserva.
+      if (!r.value || r.value === 'entendido') { r.clear = null; r.clearAt = null; open = false; }
+      r.attended = !open;
+      delete r.clearAttended;
+    });
+    return old;
   }
   function read(key) {
     var text = rawGet(key);
@@ -103,10 +119,10 @@
     if (!s) {
       var migrated = null;
       try {
-        var v2 = read(V2_KEY);
-        migrated = migrateV2(v2 || migrateV1(read(V1_KEY)));
+        var v3 = read(V3_KEY);
+        migrated = migrateV3(v3 || migrateV2(read(V2_KEY) || migrateV1(read(V1_KEY))));
       } catch (e) { /* datos dañados: se vuelve a los ejemplos */ }
-      rawRemove(V2_KEY); rawRemove(V1_KEY);
+      rawRemove(V3_KEY); rawRemove(V2_KEY); rawRemove(V1_KEY);
       if (migrated) {
         memory = migrated;
         rawSet(KEY, JSON.stringify(migrated));
@@ -141,7 +157,11 @@
   var STATUSES = ['retraso', 'falta', 'justificada'];  // "presente" no se guarda
   function isAbsence(m) { return m.type === 'falta' || m.type === 'retraso'; }
   function newResponse(messageId, fid) {
-    return { messageId: messageId, familyId: fid, value: null, at: null, firstAt: null, clear: null, clearAt: null, attended: false, clearAttended: false };
+    return { messageId: messageId, familyId: fid, value: null, at: null, firstAt: null, clear: null, clearAt: null, attended: false };
+  }
+  // ¿La respuesta de un toque pide algo a la tutoría que aún no se ha atendido?
+  function needsTutor(r) {
+    return !!r.value && r.value !== 'entendido' && !r.attended && (r.value !== 'motivo' || !!r.clear);
   }
   function newInquiry(fid, messageId, kind, text) {
     return { id: newId('c'), familyId: fid, messageId: messageId, kind: kind, text: String(text).slice(0, 500), at: now(), reply: null };
@@ -158,7 +178,7 @@
         if (!m || !receives(m)) return false;
         var r = findResponse(s, messageId, fid);
         if (!r) { r = newResponse(messageId, fid); s.responses.push(r); }
-        fn(r);
+        fn(r, s);
         return true;
       });
     }
@@ -178,18 +198,47 @@
         return update(messageId, function (r) {
           if (r.value === value) return;
           r.value = value; r.at = now(); r.firstAt = r.firstAt || r.at; r.attended = false;
+          if (value === 'entendido') { r.clear = null; r.clearAt = null; }
         });
       },
+      // «¿Has entendido el mensaje?» solo existe tras una duda, una petición de hablar o un motivo.
       clarify: function (messageId, value) {
         if (value !== 'si' && value !== 'no') return false;
-        return update(messageId, function (r) {
+        var done = false;
+        update(messageId, function (r, s) {
+          if (!r.value || r.value === 'entendido') return;
+          done = true;
           if (r.clear === value) return;
-          r.clear = value; r.clearAt = now(); r.clearAttended = false;
+          var texts = s.inquiries.filter(function (c) { return own(c) && c.messageId === messageId && c.kind === 'duda'; });
+          r.clear = value; r.clearAt = now();
+          // Si su pregunta ya está contestada, un «Sí» no vuelve a abrir el asunto.
+          r.attended = value === 'si' && r.value !== 'hablar' && texts.length > 0 && texts.every(function (c) { return c.reply; });
         });
+        return done;
       },
       inquiries: function () { return copy(load().inquiries.filter(own).reverse().sort(newestFirst('at'))); },
       ask: function (text) {
-        return change(function (s) { s.inquiries.push(newInquiry(fid, null, 'general', text)); });
+        return change(function (s) {
+          var c = newInquiry(fid, null, 'general', text);
+          s.inquiries.push(c);
+          return c.id;
+        });
+      },
+      // Corrige un texto propio. Devuelve 'guardado', 'igual', 'respondido' o false. No se conserva la versión anterior.
+      edit: function (id, text) {
+        text = String(text).trim().slice(0, 500);
+        var c = load().inquiries.filter(function (x) { return x.id === id && own(x); })[0];
+        if (!c || !text) return false;
+        if (c.reply) return 'respondido';
+        var same = typeof c.text === 'string' ? text === c.text.trim() : text === c.text.es || text === c.text.eu;
+        if (same) return 'igual';
+        return change(function (s) {
+          var x = s.inquiries.filter(function (y) { return y.id === id && own(y); })[0];
+          if (!x) return false;
+          if (x.reply) return 'respondido';
+          x.text = text; x.edited = true;
+          return 'guardado';
+        });
       },
       // Texto sobre un mensaje recibido: una duda o el motivo de una falta o retraso.
       write: function (messageId, kind, text) {
@@ -253,19 +302,20 @@
     },
     responses: function () { return copy(load().responses); },
     summary: function (m) {
-      var out = { total: m.familyIds.length, entendido: 0, duda: 0, hablar: 0, motivo: 0, answered: 0, clearNo: 0, complete: 0 };
+      var out = { total: m.familyIds.length, entendido: 0, duda: 0, hablar: 0, motivo: 0, answered: 0, clearSi: 0, clearNo: 0, complete: 0 };
       load().responses.forEach(function (r) {
         if (r.messageId !== m.id) return;
         if (r.value) { out[r.value]++; out.answered++; }
+        if (r.clear === 'si') out.clearSi++;
         if (r.clear === 'no') out.clearNo++;
-        if (r.value && r.clear) out.complete++;
+        if (r.value === 'entendido' || (r.value && r.clear)) out.complete++;
       });
       out.pending = out.total - out.answered;
       out.incomplete = out.total - out.complete;
       return out;
     },
     totals: function () {
-      var t = { total: 0, answered: 0, entendido: 0, duda: 0, hablar: 0, motivo: 0, pending: 0, clearNo: 0 };
+      var t = { total: 0, answered: 0, entendido: 0, duda: 0, hablar: 0, motivo: 0, pending: 0, clearSi: 0, clearNo: 0 };
       tutor.sent().forEach(function (m) {
         var x = tutor.summary(m);
         Object.keys(t).forEach(function (k) { t[k] += x[k]; });
@@ -273,25 +323,33 @@
       t.percent = t.total ? Math.round(100 * t.answered / t.total) : 0;
       return t;
     },
-    // Dudas, peticiones de hablar y "no me ha quedado claro" que aún no se han atendido.
-    openRequests: function () {
-      var msgs = tutor.messages(), out = [];
-      // Si la duda ya llega con un texto sin contestar, cuenta como un solo asunto: el texto.
-      var written = load().inquiries.filter(function (c) { return c.kind === 'duda' && c.messageId && !c.reply; });
-      tutor.responses().forEach(function (r) {
-        var message = msgs.filter(function (m) { return m.id === r.messageId; })[0];
-        if (!message) return;
-        function add(kind, at) { out.push({ kind: kind, at: at, messageId: r.messageId, familyId: r.familyId, message: message }); }
-        var covered = written.some(function (c) { return c.messageId === r.messageId && c.familyId === r.familyId; });
-        if ((r.value === 'hablar' || (r.value === 'duda' && !covered)) && !r.attended) add(r.value, r.at);
-        if (r.clear === 'no' && !r.clearAttended && !covered) add('noclaro', r.clearAt || r.at || message.sentAt);
+    // Lo que queda por atender sobre mensajes: un solo asunto por familia y mensaje,
+    // con la respuesta de un toque y los textos sin contestar.
+    pending: function () {
+      var s = load(), items = {}, order = [];
+      function item(messageId, fid) {
+        var key = messageId + '|' + fid;
+        if (items[key]) return items[key];
+        var message = s.messages.filter(function (m) { return m.id === messageId; })[0];
+        if (!message) return null;
+        var r = findResponse(s, messageId, fid) || newResponse(messageId, fid);
+        order.push(key);
+        return (items[key] = { messageId: messageId, familyId: fid, message: message, value: r.value, clear: r.clear, texts: [],
+          at: needsTutor(r) ? r.clearAt || r.at || message.sentAt : '' });
+      }
+      s.responses.forEach(function (r) { if (needsTutor(r)) item(r.messageId, r.familyId); });
+      s.inquiries.forEach(function (c) {
+        var x = c.messageId && !c.reply && item(c.messageId, c.familyId);
+        if (!x) return;
+        x.texts.push(c);
+        if (c.at > x.at) x.at = c.at;
       });
-      return out.sort(newestFirst('at'));
+      return copy(order.map(function (k) { return items[k]; }).sort(newestFirst('at')));
     },
-    attend: function (messageId, fid, kind) {
+    attend: function (messageId, fid) {
       return change(function (s) {
         var r = findResponse(s, messageId, fid);
-        if (r) r[kind === 'noclaro' ? 'clearAttended' : 'attended'] = true;
+        if (r) r.attended = true;
       });
     },
     inquiries: function () { return copy(load().inquiries.slice().reverse().sort(newestFirst('at'))); },
@@ -300,11 +358,10 @@
         s.inquiries.forEach(function (c) {
           if (c.id !== id) return;
           c.reply = { text: String(text).slice(0, 500), at: now(), seen: false };
-          // Contestar una duda escrita atiende también la respuesta «duda» o el «No» de ese mensaje.
+          // Contestar una duda escrita atiende también la respuesta de ese mensaje.
+          // «Quiero hablar» sigue pendiente hasta que la tutoría proponga la cita y lo marque.
           var r = c.kind === 'duda' && findResponse(s, c.messageId, c.familyId);
-          if (!r) return;
-          if (r.value === 'duda') r.attended = true;
-          if (r.clear === 'no') r.clearAttended = true;
+          if (r && r.value !== 'hablar') r.attended = true;
         });
       });
     },
@@ -356,10 +413,11 @@
         if (!list[fid]) { list[fid] = { family: family(fid), reasons: [], tag: tag, level: level }; order.push(fid); }
         if (!list[fid].reasons.some(function (r) { return r.key === key; })) list[fid].reasons.push({ key: key, n: n });
       }
-      tutor.openRequests().forEach(function (r) { add(r.familyId, 'motivo.' + r.kind, 'marca.responder', 'urgente'); });
+      tutor.pending().forEach(function (x) {
+        App.itemTags(x).forEach(function (tag) { add(x.familyId, tag.key === 'tipoc.motivo' ? 'motivo.motivo' : tag.key, 'marca.responder', 'urgente'); });
+      });
       tutor.inquiries().forEach(function (c) {
-        var key = c.kind === 'duda' ? 'motivo.duda' : c.kind === 'motivo' ? 'motivo.motivo' : 'motivo.consulta';
-        if (!c.reply) add(c.familyId, key, 'marca.responder', 'urgente');
+        if (!c.reply && !c.messageId) add(c.familyId, 'motivo.consulta', 'marca.responder', 'urgente');
       });
       tutor.repeated().forEach(function (x) {
         familiesOf(x.student.id).forEach(function (f) { add(f.id, 'motivo.faltas', 'marca.faltas', 'pendiente', x.count); });
@@ -384,7 +442,7 @@
         var group = m.studentId ? (m.type === 'falta' || m.type === 'retraso' ? m.type : 'otro') : null;
         var item = group && groups[group];
         if (!item) {
-          item = { group: group, message: group ? null : m, duda: 0, no: 0 };
+          item = { group: group, message: group ? null : m, total: 0, no: 0 };
           if (group) groups[group] = item;
           doubts.push(item);
         }
@@ -394,8 +452,12 @@
           else if (today > deadline) rate.total++;
           else rate.waiting++;
           if (!r) return;
-          if (r.clear) { clarity.total++; if (r.clear === 'si') clarity.yes++; else item.no++; }
-          if (r.value === 'duda') item.duda++;
+          // «Entendido» y «Sí, pero…» son claro; «No…» no lo es; sin contestar no se cuenta.
+          var clear = r.value === 'entendido' ? 'si' : r.clear;
+          if (clear) { clarity.total++; if (clear === 'si') clarity.yes++; }
+          // Cada familia cuenta una sola vez por mensaje.
+          if (r.value === 'duda' || r.clear === 'no') item.total++;
+          if (r.clear === 'no') item.no++;
         });
       });
       var days = [], missing = 0;
@@ -410,8 +472,8 @@
       });
       return {
         rate: rate, clarity: clarity,
-        doubts: doubts.filter(function (x) { return x.duda + x.no > 0; })
-          .sort(function (a, b) { return (b.duda + b.no) - (a.duda + a.no); }).slice(0, 5),
+        doubts: doubts.filter(function (x) { return x.total > 0; })
+          .sort(function (a, b) { return b.total - a.total; }).slice(0, 5),
         contact: { contacted: days.length, missing: missing, mean: days.length ? days.reduce(function (a, b) { return a + b; }, 0) / days.length : null }
       };
     },
@@ -436,6 +498,19 @@
     return prefs;
   }
 
+  // Etiquetas que describen un asunto pendiente sobre un mensaje.
+  App.itemTags = function (x) {
+    var out = [];
+    function has(kind) { return x.texts.some(function (c) { return c.kind === kind; }); }
+    function add(key, level) { out.push({ key: key, level: level }); }
+    if (x.clear && x.value !== 'entendido') add('estadoc.' + x.clear, x.clear === 'no' ? 'pendiente' : 'info');
+    else if (has('duda') && (!x.value || x.value === 'entendido' || x.value === 'motivo')) add('estadoc.texto', 'pendiente');
+    else if (x.value === 'duda' || x.value === 'hablar') add('estadoc.sin', 'info');
+    if (x.value === 'hablar') add('motivo.hablar', 'urgente');
+    if (x.value === 'motivo' || has('motivo')) add('tipoc.motivo', 'info');
+    return out;
+  };
+
   App.store = {
     family: familyApi,
     tutor: tutor,
@@ -458,7 +533,7 @@
     },
     // Borra de verdad lo guardado y deja la app vacía (no vuelve a cargar los ejemplos sola).
     erase: function () {
-      rawRemove(KEY); rawRemove(V2_KEY); rawRemove(V1_KEY); rawRemove(PREFS_KEY);
+      rawRemove(KEY); rawRemove(V3_KEY); rawRemove(V2_KEY); rawRemove(V1_KEY); rawRemove(PREFS_KEY);
       memory = D.empty();
       if (persistent) rawSet(KEY, JSON.stringify(memory));
     },

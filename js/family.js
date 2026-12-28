@@ -7,7 +7,9 @@
   var BLOCKS = ['que', 'hacer', 'cuando'];
   var pendingText = {};   // texto sin enviar de cada familia (solo en memoria)
   var showOriginal = {};  // mensajes con el original a la vista (solo en memoria)
-  var openBox = {};       // cuadro de texto abierto en cada mensaje: { at, kind, back } (solo en memoria)
+  var openBox = {};       // cuadro de texto abierto en cada mensaje: { at, kind, back, id } (solo en memoria)
+  var choosing = {};      // mensajes en los que se está cambiando la respuesta (solo en memoria)
+  var dismissed = {};     // mensajes en los que la familia ha cerrado el cuadro sin escribir
   var newShown = {};      // respuestas nuevas que la familia tiene a la vista
 
   function absence(m) { return m.type === 'falta' || m.type === 'retraso'; }
@@ -19,21 +21,103 @@
     return h('div', { id: id, class: 'nota' }, h('p', { class: 'destacado' }, t('caja.privacidad')), h('p', {}, t('caja.salud')));
   }
 
-  function openAt(key, id, at, kind, back) {
-    openBox[key] = { at: at, kind: kind, back: back };
-    App.render();
-    var area = document.getElementById('caja-' + id);
+  // Lleva el foco a un elemento identificado por data-key o por id.
+  function focusOn(name) {
+    var el = document.querySelector('[data-key="' + name + '"]') || document.getElementById(name);
+    if (el) el.focus();
+    return el;
+  }
+  function focusArea(id) {
+    var area = document.getElementById(id);
     area.focus({ preventScroll: true });
     area.setSelectionRange(area.value.length, area.value.length);
     area.form.scrollIntoView({ block: 'nearest' });
   }
-  function closeBox(key) {
-    var back = openBox[key].back;
-    delete openBox[key];
+  function openAt(key, id, at, kind, back) {
+    openBox[key] = { at: at, kind: kind, back: back };
+    delete choosing[key];
     App.render();
-    var el = document.querySelector('[data-key="' + back + '"]');
-    if (el) el.focus();
+    focusArea('caja-' + id);
   }
+  function closeBox(key) {
+    var state = openBox[key];
+    delete openBox[key];
+    // Cancelar una corrección descarta lo escrito; en los demás cuadros se conserva.
+    if (state.at === 'editar') delete pendingText[key + '|editar|' + state.id];
+    else if (state.at === 'duda' || state.at === 'claro') dismissed[key] = true;
+    App.render();
+    var id = key.split('|')[1];
+    if (state.at === 'duda' && focusOn('claridad-' + id)) return;
+    if (!focusOn(state.back)) focusOn(state.at === 'editar' ? 'hilo-' + state.id : 'cambiar-resp-' + key.split('|')[1]);
+  }
+
+  /* ---------- Corregir un texto enviado ---------- */
+  function editing(key, c) {
+    var state = openBox[key];
+    return !!state && state.at === 'editar' && state.id === c.id;
+  }
+  function editButton(api, key, c, label) {
+    return ui.button(t('editar.boton'), { class: 'boton no-imprimir', 'aria-label': t('editar.botonDe', { texto: label }), 'data-key': 'corregir-' + c.id, onclick: function () {
+      var now = api.inquiries().filter(function (x) { return x.id === c.id; })[0];
+      if (!now || now.reply) {
+        App.render();
+        focusOn('hilo-' + c.id);
+        return ui.announce(t('editar.yaRespondida'));
+      }
+      openBox[key] = { at: 'editar', id: c.id, kind: c.kind, back: 'corregir-' + c.id };
+      App.render();
+      focusArea('editar-' + c.id);
+    } });
+  }
+  function editBox(api, key, c) {
+    var draft = key + '|editar|' + c.id, id = 'editar-' + c.id;
+    var late = !!c.reply;  // la respuesta ha llegado con el cuadro abierto
+    var error = h('p', { id: id + '-error', class: 'error', role: 'alert' });
+    var area = h('textarea', { id: id, rows: '3', maxlength: '500', 'data-key': id, 'aria-describedby': id + '-aviso',
+      value: pendingText[draft] !== undefined ? pendingText[draft] : App.local(c.text).text,
+      oninput: function () { pendingText[draft] = area.value; error.textContent = ''; area.removeAttribute('aria-invalid'); area.setAttribute('aria-describedby', id + '-aviso'); } });
+    function done() { delete pendingText[draft]; delete openBox[key]; App.render(); }
+    return h('form', { class: 'caja no-imprimir', novalidate: true,
+      onkeydown: function (e) { if (e.key === 'Escape') { e.preventDefault(); closeBox(key); } },
+      onsubmit: function (e) {
+        e.preventDefault();
+        if (!area.value.trim()) {
+          error.textContent = t('editar.error');
+          area.setAttribute('aria-invalid', 'true');
+          area.setAttribute('aria-describedby', id + '-error ' + id + '-aviso');
+          area.focus();
+          return;
+        }
+        if (late) {
+          var sent = c.messageId ? api.write(c.messageId, c.kind, area.value) : api.ask(area.value.trim());
+          if (!sent) return;
+          done();
+          focusOn('hilo-' + sent);
+          return ui.announce(t('caja.enviada'));
+        }
+        var result = api.edit(c.id, area.value);
+        if (result === 'respondido') {
+          pendingText[draft] = area.value;
+          App.render();
+          focusArea(id);
+          return ui.announce(t('editar.tarde'), true);  // ya se ve en el cuadro: que no lo tape
+        }
+        if (!result) return;
+        done();
+        focusOn('corregir-' + c.id);
+        if (result === 'guardado') ui.announce(t('editar.guardado'));
+      } },
+      late ? h('p', { class: 'aviso-tarde' }, t('editar.tarde')) : null,
+      h('label', { for: id }, t(late ? 'caja.otro' : 'editar.etiqueta')),
+      privacy(id + '-aviso'),
+      c.kind === 'motivo' ? h('p', { class: 'nota' }, t('caja.oficial')) : null,
+      area, error,
+      h('div', { class: 'acciones' },
+        h('button', { type: 'submit', class: 'boton principal', 'data-key': 'guardar-' + c.id }, t(late ? 'editar.nuevo' : 'editar.guardar')),
+        ui.button(t('cancelar'), { 'data-key': 'cancelar-' + c.id, onclick: function () { closeBox(key); } })));
+  }
+  function editedTag(c) { return c.edited ? h('p', {}, ui.tag(t('editar.corregido'), 'info corregido')) : null; }
+
   // Cuadro de texto dentro de la tarjeta. Solo hay uno abierto por mensaje; lo escrito se conserva.
   function textBox(m, opts, key, again) {
     var state = openBox[key], draft = key + '|' + state.kind;
@@ -58,11 +142,12 @@
         delete pendingText[draft];
         delete openBox[key];
         App.render();
-        var item = document.getElementById('hilo-' + sent);
-        if (item) item.focus();
-        ui.announce(t('caja.enviada'));
+        // Si falta la pregunta de claridad, es el paso siguiente.
+        var next = focusOn('claridad-' + m.id);
+        if (!next) focusOn('hilo-' + sent);
+        ui.announce(t('caja.enviada') + (next ? ' ' + t('msg.despues') : ''));
       } },
-      h('label', { for: id }, t(again ? 'caja.otro' : 'caja.' + state.kind)),
+      h('label', { for: id }, t(again ? 'caja.otro' : state.at === 'claro' ? 'caja.mas' : 'caja.' + state.kind)),
       privacy(id + '-aviso'),
       state.kind === 'motivo' ? h('p', { class: 'nota' }, t('caja.oficial')) : null,
       area, error,
@@ -71,17 +156,19 @@
         ui.button(t('cancelar'), { 'data-key': 'cancelar-' + m.id, onclick: function () { closeBox(key); } })));
   }
   // Lo que la familia ha escrito sobre este mensaje, con la respuesta de la tutoría debajo de cada texto.
-  function thread(m, items) {
+  function thread(m, items, api, key) {
     return h('section', { class: 'hilo no-imprimir', 'aria-labelledby': 'hilo-titulo-' + m.id },
       h('h3', { id: 'hilo-titulo-' + m.id }, t('hilo.titulo')),
       h('ul', {}, items.map(function (c) {
         var fresh = c.reply && !c.reply.seen;
+        var label = t('hilo.' + c.kind, { fecha: Dates.long(c.at.slice(0, 10)) });
+        var open = editing(key, c);
         return h('li', { id: 'hilo-' + c.id, tabindex: '-1' },
-          h('p', { class: 'secundario' }, t('hilo.' + c.kind, { fecha: Dates.long(c.at.slice(0, 10)) })),
-          written(c.text),
+          h('p', { class: 'secundario' }, label),
+          open ? editBox(api, key, c) : [written(c.text), editedTag(c)],
           c.reply
             ? h('div', { class: 'respuesta-tutor' }, h('h4', {}, t('preg.respuesta')), fresh ? ui.tag(t('hilo.nueva'), 'info nueva') : null, written(c.reply.text))
-            : ui.tag(t('preg.pendiente'), 'pendiente'));
+            : [ui.tag(t('preg.pendiente'), 'pendiente'), open ? null : h('div', {}, editButton(api, key, c, label))]);
       })));
   }
 
@@ -103,7 +190,7 @@
     var template = D.templates[m.type];
 
     var response = opts.api ? opts.api.response(m.id) || { value: null, clear: null } : null;
-    var complete = !!(response && response.value && response.clear);
+    var complete = !!(response && response.value && (response.value === 'entendido' || response.clear));
     var items = opts.api ? opts.api.inquiries().filter(function (c) { return c.messageId === m.id; }).reverse() : [];
     var fresh = items.filter(function (c) { return c.reply && !c.reply.seen; });
     fresh.forEach(function (c) { newShown[c.id] = opts.fid; });
@@ -112,7 +199,7 @@
         h(opts.preview ? 'h3' : 'h2', { id: id, lang: titleLang }, title)),
       opts.preview ? null : h('span', { class: 'etiquetas' },
         fresh.length ? ui.tag(t('hilo.nueva'), 'info nueva') : null,
-        ui.tag(t(complete ? 'msg.respondido' : response.value || response.clear ? 'msg.incompleto' : 'msg.sinResponder'), complete ? 'correcto' : 'pendiente'))));
+        ui.tag(t(complete ? 'msg.respondido' : response.value ? 'msg.incompleto' : 'msg.sinResponder'), complete ? 'correcto' : 'pendiente'))));
     if (m.sentAt) card.appendChild(h('p', { class: 'secundario' }, w('msg.enviadoEl', { fecha: Dates.long(m.sentAt.slice(0, 10), wanted) })));
     if (v.missing) card.appendChild(h('p', { class: 'nota' }, w('msg.soloEn', { lengua: w('lengua.' + v.lang) })));
     if (m.ai) card.appendChild(h('p', { class: 'nota ia' }, ui.icon('ia'), h('span', {}, w('msg.ia'))));
@@ -182,76 +269,121 @@
     card.appendChild(h('div', { class: 'acciones no-imprimir' }, listen, print));
     card.appendChild(problem);
 
-    // Respuestas de un toque y pregunta de claridad. Las dos se pueden cambiar.
+    // Respuesta de un toque y, si hace falta, pregunta de claridad.
     var key = opts.fid + '|' + m.id, state = openBox[key];
+    var value = response.value, open = !value || !!choosing[key];
+    var needsClarity = !!value && value !== 'entendido';
     function box(at) { return state && state.at === at ? textBox(m, opts, key, at === 'hilo') : null; }
-    var group = h('div', { class: 'respuestas', role: 'group', 'aria-label': t('msg.tuRespuesta', { titulo: title }) });
-    ANSWERS.forEach(function (a) {
-      var on = response.value === a;
-      group.appendChild(h('button', {
-        type: 'button', class: 'boton respuesta' + (on ? ' elegida' : ''), 'aria-pressed': on ? 'true' : 'false',
-        'data-key': 'resp-' + m.id + '-' + a,
-        onclick: function () {
-          opts.api.respond(m.id, a);
-          ui.announce(t('msg.guardada') + ' ' + t('answer.' + a + 'Hecho'), a === 'duda');
-          if (a === 'duda') return openAt(key, m.id, 'duda', 'duda', 'resp-' + m.id + '-duda');
-          if (state && state.at === 'duda') delete openBox[key];
-          App.render();
-        }
-      }, App.picto(a), h('span', {}, t('answer.' + a)), on ? h('span', { class: 'marca-elegida' }, t('msg.elegida')) : null));
-      if (a === 'duda') { var doubtBox = box('duda'); if (doubtBox) group.appendChild(doubtBox); }
-    });
-    var reason = null;
-    if (absence(m)) {
-      var reasonOpen = !!state && state.at === 'motivo';
-      reason = h('div', { class: 'motivo' },
-        ui.button(t('msg.contarMotivo'), { class: 'boton respuesta', 'aria-expanded': reasonOpen ? 'true' : 'false', 'data-key': 'motivo-' + m.id, onclick: function () {
-          if (reasonOpen) return closeBox(key);
-          openAt(key, m.id, 'motivo', 'motivo', 'motivo-' + m.id);
-        } }),
-        box('motivo'));
+    function hasText() { return opts.api.inquiries().some(function (c) { return c.messageId === m.id; }); }
+    function after(name) {
+      delete choosing[key];
+      App.render();
+      focusOn(name);
     }
-    var questionId = 'claro-' + m.id;
-    var clarity = h('div', { class: 'claridad', role: 'group', 'aria-labelledby': questionId },
-      h('p', { id: questionId, class: 'pregunta-claridad' }, t('msg.claro')),
-      h('div', { class: 'si-no' }, ['si', 'no'].map(function (value) {
-        var on = response.clear === value;
-        return h('button', { type: 'button', class: 'boton respuesta' + (on ? ' elegida' : ''), 'aria-pressed': on ? 'true' : 'false',
-          'data-key': 'claro-' + m.id + '-' + value, onclick: function () {
-            opts.api.clarify(m.id, value);
-            ui.announce(t('msg.guardada') + (value === 'no' ? ' ' + t('msg.claroNo') : ''), value === 'no');
-            if (value === 'no') return openAt(key, m.id, 'claro', 'duda', 'claro-' + m.id + '-no');
-            if (state && state.at === 'claro') delete openBox[key];
-            App.render();
-          } }, h('span', {}, t(value)), on ? h('span', { class: 'marca-elegida' }, t('msg.elegida')) : null);
-      })));
-    if (response.clear === 'no') {
-      clarity.appendChild(h('div', { class: 'nota no-claro' },
-        h('p', {}, t('msg.claroNo')),
-        state && state.at === 'claro' ? null : ui.button(t('msg.escribirPregunta'), { 'data-key': 'preguntar-' + m.id, onclick: function () {
-          openAt(key, m.id, 'claro', 'duda', 'preguntar-' + m.id);
-        } })));
-      var clarityBox = box('claro');
-      if (clarityBox) clarity.appendChild(clarityBox);
+    function answer(a) {
+      opts.api.respond(m.id, a);
+      var now = opts.api.response(m.id);
+      var said = t('msg.guardada') + ' ' + t('answer.' + a + 'Hecho');
+      if (a === 'duda' && !hasText()) {
+        ui.announce(said, true);
+        delete dismissed[key];
+        return openAt(key, m.id, 'duda', 'duda', 'cambiar-resp-' + m.id);
+      }
+      // Con «Entendido» se cierra el cuadro que estuviera abierto para preguntar.
+      if (state && (state.at === 'claro' || state.at === 'duda')) delete openBox[key];
+      var next = a !== 'entendido' && !now.clear;
+      after(next ? 'claridad-' + m.id : 'cambiar-resp-' + m.id);
+      ui.announce(said + (next ? ' ' + t('msg.despues') : ''));
     }
-    card.appendChild(h('div', { class: 'contestar no-imprimir' }, reason, group, clarity));
+    function clarify(v) {
+      opts.api.clarify(m.id, v);
+      var said = t('msg.guardada') + ' ' + t('claro.' + v + 'Hecho');
+      // Si aún no ha escrito nada ni ha cerrado el cuadro, se le ofrece escribir.
+      if (!state && !hasText() && !dismissed[key]) {
+        ui.announce(said, true);
+        return openAt(key, m.id, 'claro', 'duda', 'cambiar-resp-' + m.id);
+      }
+      after('cambiar-resp-' + m.id);
+      ui.announce(said);
+    }
+    function choice(dataKey, on, picto, label, onclick) {
+      return h('button', { type: 'button', class: 'boton respuesta' + (on ? ' elegida' : ''), 'aria-pressed': on ? 'true' : 'false', 'data-key': dataKey, onclick: onclick },
+        picto ? App.picto(picto) : null, h('span', {}, label), on ? h('span', { class: 'marca-elegida' }, t('msg.elegida')) : null);
+    }
+    function stopChoosing() { after('cambiar-resp-' + m.id); }
+    var area = h('div', { class: 'contestar no-imprimir', onkeydown: function (e) {
+      if (e.key === 'Escape' && choosing[key] && !e.defaultPrevented) { e.preventDefault(); stopChoosing(); }
+    } });
 
-    if (response.value) {
-      card.appendChild(h('p', { class: 'confirmacion no-imprimir' }, App.picto(response.value === 'motivo' ? 'hacer' : response.value), h('span', {}, t('answer.' + response.value + 'Hecho'))));
+    var motivoSent = items.some(function (c) { return c.kind === 'motivo'; });
+    var reasonOpen = !!state && state.at === 'motivo';
+    var reason = absence(m) && (reasonOpen || open || (complete && !motivoSent && !state)) ? h('div', { class: 'motivo' },
+      ui.button(t('msg.contarMotivo'), { class: 'boton respuesta', 'aria-expanded': reasonOpen ? 'true' : 'false', 'data-key': 'motivo-' + m.id, onclick: function () {
+        if (reasonOpen) return closeBox(key);
+        openAt(key, m.id, 'motivo', 'motivo', 'motivo-' + m.id);
+      } }),
+      box('motivo')) : null;
+
+    if (open) {
+      var group = h('div', { class: 'respuestas', role: 'group', 'aria-label': t('msg.tuRespuesta', { titulo: title }) });
+      ANSWERS.forEach(function (a) {
+        group.appendChild(choice('resp-' + m.id + '-' + a, value === a, a, t('answer.' + a), function () { answer(a); }));
+      });
+      if (reason) area.appendChild(reason);
+      area.appendChild(group);
+    } else {
+      var clearNow = needsClarity && response.clear;
+      area.appendChild(h('div', { class: 'confirmacion' }, App.picto(value === 'motivo' ? 'hacer' : value),
+        h('div', {}, h('p', {}, t('answer.' + value + 'Hecho')), clearNow ? h('p', {}, t('claro.' + response.clear + 'Hecho')) : null)));
+      area.appendChild(ui.button(t('msg.cambiar'), { class: 'boton cambiar', 'data-key': 'cambiar-resp-' + m.id, onclick: function () {
+        choosing[key] = true;
+        if (state && state.at !== 'hilo' && state.at !== 'editar') delete openBox[key];
+        App.render();
+        focusOn('resp-' + m.id + '-' + (ANSWERS.indexOf(value) >= 0 ? value : ANSWERS[0]));
+      } }));
+      var doubtBox = box('duda');
+      if (doubtBox) area.appendChild(doubtBox);
     }
+
+    // La pregunta de claridad: después de escribir (o de cerrar el cuadro), y al cambiar la respuesta.
+    var writing = !!state && (state.at === 'duda' || state.at === 'motivo');
+    if (needsClarity && (choosing[key] || !response.clear)) {
+      if (writing && !response.clear) {
+        area.appendChild(h('p', { class: 'nota despues' }, t('msg.despues')));
+      } else {
+        var questionId = 'claro-' + m.id;
+        area.appendChild(h('div', { class: 'claridad', role: 'group', 'aria-labelledby': questionId, tabindex: '-1', 'data-key': 'claridad-' + m.id },
+          h('p', { id: questionId, class: 'pregunta-claridad' }, t('msg.claro')),
+          h('div', { class: 'si-no' }, ['si', 'no'].map(function (v) {
+            return choice('claro-' + m.id + '-' + v, response.clear === v, null, t('claro.' + v), function () { clarify(v); });
+          }))));
+      }
+    }
+    if (choosing[key]) area.appendChild(ui.button(t('cancelar'), { 'data-key': 'no-cambiar-' + m.id, onclick: stopChoosing }));
+    if (!open && !choosing[key] && needsClarity && response.clear) {
+      var clarityBox = box('claro');
+      if (clarityBox) area.appendChild(clarityBox);
+      else if (!items.length && !state) area.appendChild(ui.button(t('msg.escribirPregunta'), { 'data-key': 'preguntar-' + m.id, onclick: function () {
+        openAt(key, m.id, 'claro', 'duda', 'preguntar-' + m.id);
+      } }));
+    }
+    if (!open && reason) area.appendChild(reason);
+    card.appendChild(area);
+
     if (items.length) {
-      card.appendChild(thread(m, items));
-      if (items.some(function (c) { return c.kind === 'motivo'; })) card.appendChild(h('p', { class: 'nota no-imprimir' }, t('caja.oficial')));
+      card.appendChild(thread(m, items, opts.api, key));
+      if (motivoSent) card.appendChild(h('p', { class: 'nota no-imprimir' }, t('caja.oficial')));
       var last = items[items.length - 1].kind;
-      card.appendChild(h('div', { class: 'no-imprimir' },
+      var replied = items.some(function (c) { return c.reply; });
+      // Con la pregunta de claridad pendiente, ese es el único paso siguiente (salvo que ya haya respuesta).
+      if (replied || !needsClarity || response.clear) card.appendChild(h('div', { class: 'no-imprimir' },
         ui.button(t('hilo.otro'), { 'aria-expanded': state && state.at === 'hilo' ? 'true' : 'false', 'data-key': 'otra-' + m.id, onclick: function () {
           if (state && state.at === 'hilo') return closeBox(key);
           openAt(key, m.id, 'hilo', last, 'otra-' + m.id);
         } }),
         box('hilo')));
     }
-    var variant = absence(m) ? 'Motivo' : '';
-    var missing = !response.value && !response.clear ? 'msg.faltaTodo' + variant : !response.value ? 'msg.faltaRespuesta' + variant : !response.clear ? 'msg.faltaClaro' : 'msg.completo';
+    var missing = !value ? (absence(m) ? 'msg.faltaRespuestaMotivo' : 'msg.faltaRespuesta') : !complete ? 'msg.faltaClaro' : 'msg.completo';
     card.appendChild(h('p', { class: 'falta-completar no-imprimir' + (complete ? ' hecho' : '') }, t(missing)));
     return card;
   }
@@ -320,12 +452,15 @@
     var list = api.inquiries().filter(function (c) { return !c.messageId; });
     return [form, h('h2', { class: 'subtitulo' }, t('preg.anteriores')),
       list.length ? list.map(function (c) {
-        return h('article', { class: 'tarjeta consulta' },
-          h('p', { class: 'secundario' }, t('preg.preguntaste', { fecha: Dates.long(c.at.slice(0, 10)) })),
-          written(c.text),
+        var key = fid + '|consulta|' + c.id, open = editing(key, c);
+        var label = t('preg.preguntaste', { fecha: Dates.long(c.at.slice(0, 10)) });
+        return h('article', { class: 'tarjeta consulta', id: 'hilo-' + c.id, tabindex: '-1' },
+          h('p', { class: 'secundario' }, label),
+          open ? editBox(api, key, c) : [written(c.text), editedTag(c)],
           c.reply
-            ? h('div', { class: 'respuesta-tutor' }, h('h3', {}, t('preg.respuesta')), written(c.reply.text))
-            : ui.tag(t('preg.pendiente'), 'pendiente'));
+            ? [h('div', { class: 'respuesta-tutor' }, h('h3', {}, t('preg.respuesta')), written(c.reply.text)),
+              h('div', {}, ui.button(t('hilo.otro'), { 'data-key': 'otra-' + c.id, onclick: function () { focusOn('consulta'); } }))]
+            : [ui.tag(t('preg.pendiente'), 'pendiente'), open ? null : h('div', {}, editButton(api, key, c, label))]);
       }) : h('p', { class: 'vacio' }, t('preg.vacio'))];
   }
 
@@ -369,5 +504,5 @@
   }
   window.addEventListener('afterprint', clearPrint);
 
-  App.family = { view: view, messageCard: messageCard, leaving: leaving, reset: function () { pendingText = {}; showOriginal = {}; openBox = {}; newShown = {}; } };
+  App.family = { view: view, messageCard: messageCard, leaving: leaving, reset: function () { pendingText = {}; showOriginal = {}; openBox = {}; choosing = {}; dismissed = {}; newShown = {}; } };
 })();
